@@ -946,14 +946,13 @@ pub fn keyword_search_chunks(
 
 // ---- context gathering (for synthesis) --------------------------------
 
-/// Concatenate chunk text for a subject (optionally a topic), capped to `max_chars`.
-pub fn context_text(
+/// The chunks in scope as `(source id, chunk id, text)`, in reading order.
+pub fn context_chunks(
     conn: &Connection,
     subject_id: &str,
     topic_id: Option<&str>,
     source_ids: Option<&[String]>,
-    max_chars: usize,
-) -> Result<(String, i64)> {
+) -> Result<Vec<(String, String, String)>> {
     // Build the WHERE clause (+ positional binds) once so the text query and the
     // source-count query stay in lock-step. `source_ids`, when present, is the
     // user's explicit selection and takes precedence — it scopes to exactly those
@@ -976,18 +975,28 @@ pub fn context_text(
         where_sql.push(')');
     }
 
-    let text_sql = format!(
-        "SELECT c.source_id, c.text FROM chunks c{where_sql} ORDER BY c.source_id, c.ord"
+    let sql = format!(
+        "SELECT c.source_id, c.id, c.text FROM chunks c{where_sql} ORDER BY c.source_id, c.ord"
     );
-    let mut stmt = conn.prepare(&text_sql)?;
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(binds.iter()), |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
     })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Concatenate chunk text for a subject (optionally a topic), capped to `max_chars`.
+pub fn context_text(
+    conn: &Connection,
+    subject_id: &str,
+    topic_id: Option<&str>,
+    source_ids: Option<&[String]>,
+    max_chars: usize,
+) -> Result<(String, i64)> {
     // Group chunks per source (query is ordered by source_id, ord), preserving order.
     let mut per_source: Vec<Vec<String>> = Vec::new();
     let mut cur_id: Option<String> = None;
-    for row in rows {
-        let (sid, t) = row?;
+    for (sid, _, t) in context_chunks(conn, subject_id, topic_id, source_ids)? {
         if cur_id.as_deref() != Some(sid.as_str()) {
             per_source.push(Vec::new());
             cur_id = Some(sid);
@@ -1038,10 +1047,7 @@ pub fn context_text(
         }
     }
 
-    let count_sql = format!("SELECT count(DISTINCT c.source_id) FROM chunks c{where_sql}");
-    let src_count: i64 =
-        conn.query_row(&count_sql, rusqlite::params_from_iter(binds.iter()), |r| r.get(0))?;
-    Ok((out, src_count))
+    Ok((out, per_source.len() as i64))
 }
 
 /// Source ids in a "bucket": a specific topic (`Some(topic_id)`) or the subject's

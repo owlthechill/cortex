@@ -21,6 +21,7 @@ mod models;
 mod moodle;
 mod mpv;
 mod notes;
+mod parts;
 mod recorder;
 mod repo;
 mod review;

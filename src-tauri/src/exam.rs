@@ -11,6 +11,7 @@ use crate::db::AppState;
 use crate::error::{Error, Result};
 use crate::llm;
 use crate::models::ExamRec;
+use crate::parts::{self, Part};
 use crate::repo;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
@@ -18,7 +19,40 @@ use tauri::{AppHandle, Manager, State};
 const NO_MODEL: &str =
     "No model configured — add an API key in Settings → API keys (Gemini or OpenRouter), then pick it under Settings → Models.";
 
-/// Build the source context for an exam, scoped to the selected topics. When no
+/// The whole scope of a new exam, in parts. Each chosen topic is cut on its own and
+/// kept as its own group, so that every topic gets its share of the questions.
+fn exam_parts(
+    c: &rusqlite::Connection,
+    subject_id: &str,
+    topic_ids: &[String],
+) -> Result<Vec<Vec<Part>>> {
+    let scopes: Vec<Option<&str>> = if topic_ids.is_empty() {
+        vec![None]
+    } else {
+        topic_ids.iter().map(|t| Some(t.as_str())).collect()
+    };
+    let mut out = Vec::new();
+    for topic in scopes {
+        let chunks: Vec<(String, String)> = repo::context_chunks(c, subject_id, topic, None)?
+            .into_iter()
+            .map(|(_, id, text)| (id, text))
+            .collect();
+        out.push(parts::split(&chunks, parts::PART_CHARS));
+    }
+    Ok(out)
+}
+
+/// The text of these chunks, or None when any of them is gone (re-ingested since).
+fn chunk_texts(c: &rusqlite::Connection, ids: &[String]) -> Option<String> {
+    let mut stmt = c.prepare("SELECT text FROM chunks WHERE id=?1").ok()?;
+    ids.iter()
+        .map(|id| stmt.query_row([id], |r| r.get::<_, String>(0)).ok())
+        .collect::<Option<Vec<_>>>()
+        .map(|texts| texts.join("\n\n"))
+}
+
+/// A slice of the sources, for grading exams whose questions do not name their chunks
+/// (made before exams covered everything, or re-ingested since). Scoped to the selected topics. When no
 /// topics are chosen we take a single whole-subject slice; otherwise we give each
 /// topic an even share of the budget and concatenate, so a multi-topic exam draws
 /// fairly from every topic instead of letting one crowd the rest out.
@@ -71,9 +105,9 @@ pub async fn generate_exam(
         let duration = duration_min.clamp(5, 240);
 
         // Gather context + model config under the DB lock (released before the call).
-        let (context, subject_name, topic_names, spec, keys) = {
+        let (exam_parts, subject_name, topic_names, spec, keys) = {
             let c = state.db.lock().unwrap();
-            let context = exam_context(&c, &subject_id, &topics)?;
+            let exam_parts = exam_parts(&c, &subject_id, &topics)?;
             let subj = repo::get_subject(&c, &subject_id)?;
             // Names of the scoped topics (for the prompt + later breakdown); whole
             // subject → all topic names.
@@ -89,10 +123,10 @@ pub async fn generate_exam(
             let spec = repo::get_setting(&c, "model_quiz")?
                 .unwrap_or_else(|| "openrouter:deepseek/deepseek-v4-flash".into());
             guard_offline_llm(&c, &spec)?;
-            (context, subj.name, topic_names, spec, read_keys(&c)?)
+            (exam_parts, subj.name, topic_names, spec, read_keys(&c)?)
         };
 
-        if context.trim().is_empty() {
+        if exam_parts.iter().all(Vec::is_empty) {
             return Err(Error::Other(
                 "No source text to generate from — add and ingest a source first.".into(),
             ));
@@ -110,34 +144,15 @@ pub async fn generate_exam(
         } else {
             format!("{subject_name} › {}", topic_names.join(", "))
         };
-        let system = format!(
-            "You are an exam writer. From the study material, produce a practice exam as a \
-             STRICT JSON array of EXACTLY {total} questions: the FIRST {mcq_n} are \
-             multiple-choice, the next {written_n} are written. Each item has this exact shape:\n\
-             - MCQ: {{\"id\":\"q1\",\"type\":\"mcq\",\"q\":\"question text\",\
-             \"options\":[\"a\",\"b\",\"c\",\"d\"],\"correct\":<index 0-3>,\"marks\":1}}\n\
-             - written: {{\"id\":\"q{first_written}\",\"type\":\"written\",\
-             \"q\":\"question text\",\"marks\":<integer 2-5>}}\n\
-             Rules: ids are unique sequential \"q1\",\"q2\",…; MCQ always has EXACTLY 4 \
-             plausible options and a single correct index; MCQ marks is 1; written marks is \
-             2-5 by difficulty; questions test understanding of the material, not trivia. \
-             Respond with ONLY the raw JSON array — no markdown code fences, no prose.",
-            total = mcq_n + written_n,
-            first_written = mcq_n + 1,
-        );
-        let user = format!(
-            "Exam scope: {scope}\n\nSOURCE MATERIAL:\n{context}\n\nWrite the exam now."
-        );
-
-        let raw = model.complete(&system, &user)?;
-        let mut questions = llm::extract_json(&raw)
-            .map_err(|_| Error::Other("model returned unstructured output; try again".into()))?;
-        normalize_questions(&mut questions);
-        if questions.as_array().map_or(true, |a| a.is_empty()) {
-            return Err(Error::Other(
-                "model produced no usable questions; try again".into(),
-            ));
+        let (found, note) = parts::generate(&exam_parts, &[mcq_n, written_n], |part, shares| {
+            write_part(model.as_ref(), &scope, part, shares[0], shares[1])
+        })?;
+        // All multiple-choice first, with ids in order: each part counted from q1.
+        let mut questions: Vec<Value> = found.into_iter().flatten().collect();
+        for (i, question) in questions.iter_mut().enumerate() {
+            question["id"] = json!(format!("q{}", i + 1));
         }
+        let questions = Value::Array(questions);
 
         let title = if topic_names.is_empty() {
             format!("{subject_name} exam")
@@ -145,6 +160,11 @@ pub async fn generate_exam(
             format!("{} exam", topic_names[0])
         } else {
             format!("{subject_name} — {}-topic exam", topic_names.len())
+        };
+        // Exams have no note field, and the user should see what was left out.
+        let title = match note {
+            Some(note) => format!("{title} ({note})"),
+            None => title,
         };
 
         let exam = {
@@ -157,6 +177,50 @@ pub async fn generate_exam(
     })
     .await
     .map_err(|e| Error::Other(format!("background task failed: {e}")))?
+}
+
+/// Ask for one part's share of the paper. Returns `[multiple-choice, written]`.
+fn write_part(
+    model: &dyn llm::Llm,
+    scope: &str,
+    part: &Part,
+    mcq_n: u32,
+    written_n: u32,
+) -> Result<Vec<Vec<Value>>> {
+    let system = format!(
+        "You are an exam writer. From the study material, produce a practice exam as a \
+         STRICT JSON array of EXACTLY {total} questions: the FIRST {mcq_n} are \
+         multiple-choice, the next {written_n} are written. Each item has this exact shape:\n\
+         - MCQ: {{\"id\":\"q1\",\"type\":\"mcq\",\"q\":\"question text\",\
+         \"options\":[\"a\",\"b\",\"c\",\"d\"],\"correct\":<index 0-3>,\"marks\":1}}\n\
+         - written: {{\"id\":\"q{first_written}\",\"type\":\"written\",\
+         \"q\":\"question text\",\"marks\":<integer 2-5>}}\n\
+         Rules: ids are unique sequential \"q1\",\"q2\",…; MCQ always has EXACTLY 4 \
+         plausible options and a single correct index; MCQ marks is 1; written marks is \
+         2-5 by difficulty; questions test understanding of the material, not trivia. \
+         Respond with ONLY the raw JSON array — no markdown code fences, no prose.",
+        total = mcq_n + written_n,
+        first_written = mcq_n + 1,
+    );
+    let user = format!(
+        "Exam scope: {scope}\n\nSOURCE MATERIAL:\n{}\n\nWrite the exam now.",
+        part.text
+    );
+    let raw = model.complete(&system, &user)?;
+    let reply = llm::extract_json(&raw)
+        .map_err(|_| Error::Other("model returned unstructured output; try again".into()))?;
+    let mut questions = Value::Array(parts::as_list(reply)?);
+    normalize_questions(&mut questions);
+    let Value::Array(questions) = questions else {
+        return Err(Error::Other("model returned unstructured output; try again".into()));
+    };
+    let (mcq, mut written): (Vec<Value>, Vec<Value>) =
+        questions.into_iter().partition(|q| q["type"] == "mcq");
+    for question in &mut written {
+        // Grading reads the same text the question was written from.
+        question["chunks"] = json!(part.ids);
+    }
+    Ok(vec![mcq, written])
 }
 
 /// Coerce the model's array into well-formed questions: ensure ids, valid mcq
@@ -365,7 +429,7 @@ fn grade_exam_inner(app: &AppHandle, id: &str, answers: &[ExamAnswer]) -> Result
         // Which model judged the written answers — surfaced in the results UI so
         // a bad grade is attributable ("graded by …"). MCQ-only exams are local.
         let mut graded_by = String::from("local (multiple choice only)");
-        // Grade ALL written answers in a single LLM call (when there are any).
+        // Written answers are graded per source part: one LLM call for each.
         if !written_prompt_items.is_empty() {
             let mut model = llm::from_spec_or_any(&spec, &keys)
                 .ok_or_else(|| Error::Other(NO_MODEL.into()))?;
@@ -374,7 +438,6 @@ fn grade_exam_inner(app: &AppHandle, id: &str, answers: &[ExamAnswer]) -> Result
                 guard_offline_llm(&c, &spec)?;
                 apply_budget(&mut model, &c, "quiz");
             }
-            let items_json = serde_json::to_string(&written_prompt_items).unwrap_or_default();
             // `verify` comes FIRST in the output object on purpose: forcing the
             // model to quote and check the student's actual claims before it
             // writes a score measurably cuts misreadings (e.g. accusing the
@@ -390,47 +453,78 @@ fn grade_exam_inner(app: &AppHandle, id: &str, answers: &[ExamAnswer]) -> Result
                  Respond with ONLY a raw JSON array \
                  [{\"id\":\"...\",\"verify\":\"...\",\"score\":<number>,\"feedback\":\"...\"}], \
                  one entry per item, same ids, fields in that order. No prose, no code fences.";
-            let user = format!(
-                "SOURCE MATERIAL:\n{context}\n\nANSWERS TO GRADE (JSON):\n{items_json}\n\nGrade now."
-            );
-            graded_by = model.name();
-            // A truncated grading reply is worthless: enforce a generous output
-            // floor regardless of the user's budget sliders (the verify field
-            // makes replies longer, and a mid-array cutoff is exactly what
-            // produced the "grading is temporarily unavailable" zeros).
-            let floor = 2048 + 700 * written_prompt_items.len() as u32;
-            model.set_max_tokens(floor.max(4096));
-            let mut raw = model.complete(system, &user)?;
-            if llm::extract_json(&raw).is_err() {
-                eprintln!(
-                    "[exam] grading reply unparseable (model {}), retrying once: {}",
-                    graded_by,
-                    raw.chars().take(300).collect::<String>()
-                );
-                raw = model.complete(
-                    system,
-                    &format!(
-                        "{user}\n\nIMPORTANT: your previous reply could not be parsed. \
-                         Respond with ONLY the raw JSON array — no thinking, no prose, \
-                         no code fences, starting with [ and ending with ]."
-                    ),
-                )?;
-            }
-            // Best-effort: if grading JSON is unusable, written items score 0 with a
-            // note rather than failing the whole submission.
-            if let Ok(graded) = llm::extract_json(&raw) {
-                let by_id: std::collections::HashMap<String, &Value> = graded
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|g| {
-                                g.get("id")
-                                    .and_then(|v| v.as_str())
-                                    .map(|s| (s.to_string(), g))
-                            })
-                            .collect()
-                    })
+            // Items that share their source text are graded together.
+            let mut groups: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+            for item in &written_prompt_items {
+                let chunks = questions
+                    .iter()
+                    .find(|q| q["id"] == item["id"])
+                    .map(|q| q["chunks"].to_string())
                     .unwrap_or_default();
+                groups.entry(chunks).or_default().push(item.clone());
+            }
+            let mut graded: Vec<Value> = Vec::new();
+            // One failed call must not throw away the grades of the others.
+            let (mut answered, mut failure) = (false, None);
+            graded_by = model.name();
+            for (chunks, items) in groups {
+                let ids: Vec<String> = serde_json::from_str(&chunks).unwrap_or_default();
+                let part_text = if ids.is_empty() {
+                    None
+                } else {
+                    chunk_texts(&state.db.lock().unwrap(), &ids)
+                };
+                let context = part_text.as_deref().unwrap_or(&context);
+                let items_json = serde_json::to_string(&items).unwrap_or_default();
+                let user = format!(
+                    "SOURCE MATERIAL:\n{context}\n\nANSWERS TO GRADE (JSON):\n{items_json}\n\nGrade now."
+                );
+                // A truncated grading reply is worthless: enforce a generous output
+                // floor regardless of the user's budget sliders (the verify field
+                // makes replies longer, and a mid-array cutoff is exactly what
+                // produced the "grading is temporarily unavailable" zeros).
+                let floor = 2048 + 700 * items.len() as u32;
+                model.set_max_tokens(floor.max(4096));
+                let mut raw = match model.complete(system, &user) {
+                    Ok(raw) => raw,
+                    Err(e) => {
+                        eprintln!("[exam] grading call failed: {e}");
+                        failure = Some(e);
+                        continue;
+                    }
+                };
+                answered = true;
+                if llm::extract_json(&raw).is_err() {
+                    eprintln!(
+                        "[exam] grading reply unparseable (model {}), retrying once: {}",
+                        graded_by,
+                        raw.chars().take(300).collect::<String>()
+                    );
+                    let again = model.complete(
+                        system,
+                        &format!(
+                            "{user}\n\nIMPORTANT: your previous reply could not be parsed. \
+                             Respond with ONLY the raw JSON array — no thinking, no prose, \
+                             no code fences, starting with [ and ending with ]."
+                        ),
+                    );
+                    raw = again.unwrap_or_default();
+                }
+                match llm::extract_json(&raw) {
+                    Ok(Value::Array(reply)) => graded.extend(reply),
+                    _ => eprintln!("[exam] grading reply unparseable after retry (model {graded_by})"),
+                }
+            }
+            if let (false, Some(e)) = (answered, failure) {
+                return Err(e); // nothing was graded: leave the exam to be submitted again
+            }
+            // Best-effort: a part whose grading JSON is unusable scores 0 with a note
+            // rather than failing the whole submission.
+            {
+                let by_id: std::collections::HashMap<String, &Value> = graded
+                    .iter()
+                    .filter_map(|g| g.get("id").and_then(|v| v.as_str()).map(|s| (s.to_string(), g)))
+                    .collect();
                 for (qi, qid, marks) in &written_meta {
                     if let Some(g) = by_id.get(qid) {
                         let raw_score = g.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -448,19 +542,9 @@ fn grade_exam_inner(app: &AppHandle, id: &str, answers: &[ExamAnswer]) -> Result
                     } else if let Some(obj) = per_question[*qi].as_object_mut() {
                         obj.insert(
                             "feedback".into(),
-                            json!("Could not grade this answer automatically."),
-                        );
-                    }
-                }
-            } else {
-                eprintln!("[exam] grading reply unparseable after retry (model {graded_by})");
-                for (qi, _, _) in &written_meta {
-                    if let Some(obj) = per_question[*qi].as_object_mut() {
-                        obj.insert(
-                            "feedback".into(),
                             json!(format!(
-                                "The grading model ({graded_by}) returned an unreadable reply twice — \
-                                 not graded. Press Remark to retry, or switch the Quiz model in \
+                                "Not graded: the grading model ({graded_by}) gave no readable \
+                                 result. Press Remark to retry, or switch the Quiz model in \
                                  Settings → Models."
                             )),
                         );
@@ -543,4 +627,57 @@ pub fn get_exam(state: State<AppState>, id: String) -> Result<ExamRec> {
 pub fn delete_exam(state: State<AppState>, id: String) -> Result<()> {
     let c = state.db.lock().unwrap();
     repo::delete_exam(&c, &id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Paper;
+    impl llm::Llm for Paper {
+        fn complete(&self, _: &str, _: &str) -> Result<String> {
+            Ok(r#"[{"id":"q1","type":"mcq","q":"Pick","options":["a","b","c","d"],"correct":1},
+                   {"id":"q2","type":"written","q":"Explain","marks":3}]"#
+                .into())
+        }
+        fn name(&self) -> String {
+            "paper".into()
+        }
+    }
+
+    /// Uses a little of the signed-in plan: `cargo test -- --ignored exam_part_real`.
+    #[test]
+    #[ignore]
+    fn exam_part_real() {
+        let keys = llm::Keys {
+            gemini: None, openrouter: None, openai: None, claude: None,
+            custom_api_key: None, custom_endpoint: None, ollama_url: None,
+        };
+        let model = llm::from_spec("claude-code:haiku", &keys).unwrap();
+        let part = Part {
+            ids: vec!["1".into()],
+            text: "Mitochondria make most of a cell's ATP by oxidative phosphorylation.".into(),
+        };
+        let by_kind = write_part(model.as_ref(), "Biology", &part, 1, 0).unwrap();
+        assert_eq!(by_kind[0].len(), 1, "{by_kind:?}");
+    }
+
+    #[test]
+    fn written_questions_remember_the_text_they_came_from() {
+        let st = crate::db::AppState::in_memory().unwrap();
+        let c = st.db.lock().unwrap();
+        let sid = repo::insert_subject(&c, "Bio", None, None, None).unwrap();
+        let src = repo::insert_source(&c, &sid, None, "a.md", "md", None).unwrap();
+        for (ord, text) in ["first chunk", "second chunk"].iter().enumerate() {
+            repo::insert_chunk(&c, &src, &sid, None, ord as i64, text, None, 1, &[0u8; 4]).unwrap();
+        }
+        let parts = exam_parts(&c, &sid, &[]).unwrap();
+        let by_kind = write_part(&Paper, "Bio", &parts[0][0], 1, 1).unwrap();
+        assert_eq!((by_kind[0].len(), by_kind[1].len()), (1, 1));
+        let ids: Vec<String> = serde_json::from_value(by_kind[1][0]["chunks"].clone()).unwrap();
+        assert_eq!(chunk_texts(&c, &ids).unwrap(), "first chunk\n\nsecond chunk");
+        // re-ingested: the old ids are gone, so grading falls back to a slice
+        repo::clear_chunks(&c, &src).unwrap();
+        assert!(chunk_texts(&c, &ids).is_none());
+    }
 }

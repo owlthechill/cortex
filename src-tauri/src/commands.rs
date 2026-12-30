@@ -2,6 +2,7 @@
 //! Commands are synchronous (rusqlite is sync); Tauri runs them off the UI
 //! thread. Network/process work (parse, embed) happens without holding the DB lock.
 
+use crate::parts;
 use crate::db::AppState;
 use crate::embed;
 use crate::error::{Error, Result};
@@ -2776,16 +2777,28 @@ pub async fn generate_material(
             None => "Host".to_string(),
         }
     };
-    let (context, subject_name, topic_name, spec, keys, style, host_a, host_b) = {
+    // Quizzes and flashcards cover the whole selection, in parts. The rest read a slice.
+    let in_parts = matches!(kind.as_str(), "quiz" | "flashcards");
+    let (context, parts, subject_name, topic_name, spec, keys, style, host_a, host_b) = {
         let c = state.db.lock().unwrap();
         // The user's explicit source selection is authoritative: scope context to
         // exactly those sources (ignoring topic, since a selection can span topics).
         // Fall back to topic/subject scope only when nothing was selected.
         let has_sel = source_ids.as_ref().map_or(false, |v| !v.is_empty());
-        let (ctx, _) = if has_sel {
-            repo::context_text(&c, &subject_id, None, source_ids.as_deref(), 18000)?
+        let (topic_scope, source_scope) = if has_sel {
+            (None, source_ids.as_deref())
         } else {
-            repo::context_text(&c, &subject_id, topic_id.as_deref(), None, 18000)?
+            (topic_id.as_deref(), None)
+        };
+        let (ctx, parts) = if in_parts {
+            let chunks: Vec<(String, String)> =
+                repo::context_chunks(&c, &subject_id, topic_scope, source_scope)?
+                    .into_iter()
+                    .map(|(_, id, text)| (id, text))
+                    .collect();
+            (String::new(), parts::split(&chunks, parts::PART_CHARS))
+        } else {
+            (repo::context_text(&c, &subject_id, topic_scope, source_scope, 18000)?.0, Vec::new())
         };
         let subj = repo::get_subject(&c, &subject_id)?;
         let tname = topic_id
@@ -2799,7 +2812,7 @@ pub async fn generate_material(
         guard_offline_llm(&c, &spec)?;
         let host_a = cap(repo::get_setting(&c, "voice_a")?.unwrap_or_else(|| "maya".into()));
         let host_b = cap(repo::get_setting(&c, "voice_b")?.unwrap_or_else(|| "theo".into()));
-        (ctx, subj.name, tname, spec, read_keys(&c)?, style_instruction(&c), host_a, host_b)
+        (ctx, parts, subj.name, tname, spec, read_keys(&c)?, style_instruction(&c), host_a, host_b)
     };
     let mut model = llm::from_spec_or_any(&spec, &keys).ok_or_else(|| Error::Other(NO_MODEL.into()))?;
     {
@@ -2807,7 +2820,7 @@ pub async fn generate_material(
         let c = state.db.lock().unwrap();
         apply_budget(&mut model, &c, task);
     }
-    if context.trim().is_empty() {
+    if context.trim().is_empty() && parts.is_empty() {
         return Err(Error::Other(
             "No source text to generate from — add and ingest a source first.".into(),
         ));
@@ -2824,7 +2837,7 @@ pub async fn generate_material(
         "quiz" => (
             format!(
                 "You generate quiz questions from study material. Output ONLY a JSON array of \
-                 EXACTLY {quiz_n} items, each: {{\"q\":\"question\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\
+                 EXACTLY __COUNT__ items, each: {{\"q\":\"question\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\
                  \"answer\":<index 0-3>,\"explain\":\"why\"}}. No prose."
             ),
             format!("{topic_name} quiz"),
@@ -2885,7 +2898,7 @@ pub async fn generate_material(
         _ => (
             format!(
                 "You generate study flashcards from material. Output ONLY a JSON array of EXACTLY \
-                 {card_n} items, each {{\"q\":\"front\",\"a\":\"back\"}}. Keep the \"a\" SHORT and \
+                 __COUNT__ items, each {{\"q\":\"front\",\"a\":\"back\"}}. Keep the \"a\" SHORT and \
                  punchy — ideally one tight sentence or a few words (8-25 words max); never a \
                  paragraph. **bold** the single key term; use a short `- ` bullet list ONLY when \
                  the answer is genuinely multi-part. No headings, no preamble, no prose outside the JSON."
@@ -2900,11 +2913,24 @@ pub async fn generate_material(
         "{system}{style} Respond with ONLY raw JSON — no markdown code fences, no prose before or after.{custom}",
         custom = custom_focus(custom_prompt.as_deref())
     );
-    let user = format!("Subject: {subject_name} › {topic_name}\n\nSOURCE MATERIAL:\n{context}\n\nGenerate now.");
-
-    let raw = model.complete(&system, &user)?;
-    let payload = llm::extract_json(&raw)
-        .map_err(|_| Error::Other("model returned unstructured output; try again".into()))?;
+    let user = |context: &str| {
+        format!("Subject: {subject_name} › {topic_name}\n\nSOURCE MATERIAL:\n{context}\n\nGenerate now.")
+    };
+    let complete = |system: &str, context: &str| -> Result<serde_json::Value> {
+        let raw = model.complete(system, &user(context))?;
+        llm::extract_json(&raw)
+            .map_err(|_| Error::Other("model returned unstructured output; try again".into()))
+    };
+    let (payload, note) = if in_parts {
+        let total = if kind == "quiz" { quiz_n } else { card_n };
+        let (mut found, note) = parts::generate(std::slice::from_ref(&parts), &[total], |part, shares| {
+            let system = system.replace("__COUNT__", &shares[0].to_string());
+            Ok(vec![parts::as_list(complete(&system, &part.text)?)?])
+        })?;
+        (serde_json::Value::Array(found.remove(0)), note)
+    } else {
+        (complete(&system, &context)?, None)
+    };
 
     // Infographic now renders as a DETAILED HTML poster (with a timeline) from the
     // structured spec — crisp, correct text instead of an image model's garbled
@@ -2931,6 +2957,10 @@ pub async fn generate_material(
             payload["branches"].as_array().map(|a| a.len()).unwrap_or(0)
         ),
         _ => "generated".to_string(),
+    };
+    let meta = match note {
+        Some(note) => format!("{meta} · {note}"),
+        None => meta,
     };
     let title = title.unwrap_or(default_title);
 
