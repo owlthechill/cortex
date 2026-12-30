@@ -16,7 +16,6 @@ mod homelab;
 mod ingest;
 mod llm;
 mod models;
-mod mpv;
 mod notes;
 mod parts;
 mod pdf;
@@ -115,10 +114,6 @@ pub fn run() {
                 });
             }
 
-            // If a previous session crashed, its mpv music sidecar is still
-            // alive and streaming — quit it before this session starts its own.
-            mpv::cleanup_stale(app.handle());
-
             // Mobile: ask for notification permission once at startup, off the
             // setup path (the iOS prompt blocks the calling thread). Without
             // this, lecture-ready alerts and reminders
@@ -135,7 +130,7 @@ pub fn run() {
                 });
             }
 
-            // Tray icon: lets the app keep working (ingest, generation, music)
+            // Tray icon: lets the app keep working (ingest, generation)
             // after the window is closed. Left-click or "Open" reopens it.
             // Desktop-only — there is no system tray on iOS/Android.
             #[cfg(desktop)]
@@ -146,12 +141,10 @@ pub fn run() {
                 let open = MenuItem::with_id(app, "open", "Open Cortex", true, None::<&str>)?;
                 let dashboard =
                     MenuItem::with_id(app, "dashboard", "Go to Dashboard", true, None::<&str>)?;
-                let music =
-                    MenuItem::with_id(app, "music", "Play / pause music", true, None::<&str>)?;
                 let sep1 = PredefinedMenuItem::separator(app)?;
                 let restart = MenuItem::with_id(app, "restart", "Restart Cortex", true, None::<&str>)?;
                 let quit = MenuItem::with_id(app, "quit", "Quit Cortex", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&open, &dashboard, &music, &sep1, &restart, &quit])?;
+                let menu = Menu::with_items(app, &[&open, &dashboard, &sep1, &restart, &quit])?;
                 let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
                 TrayIconBuilder::with_id("cortex-tray")
                     .icon(icon)
@@ -164,10 +157,6 @@ pub fn run() {
                             use tauri::Emitter;
                             show_main_window(app);
                             let _ = app.emit("tray-go-dashboard", ());
-                        }
-                        "music" => {
-                            use tauri::Emitter;
-                            let _ = app.emit("tray-music-toggle", ());
                         }
                         "restart" => app.restart(),
                         "quit" => app.exit(0),
@@ -221,7 +210,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // Close-to-tray (Settings → "close to tray", default ON): hide the
-            // window instead of exiting so ingest/generation/music continue.
+            // window instead of exiting so ingest/generation continue.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let close_to_tray = {
                     let state = window.state::<AppState>();
@@ -307,18 +296,6 @@ pub fn run() {
             commands::add_memory,
             commands::list_memory,
             commands::delete_memory,
-            // custom music stations + YouTube-audio (mpv sidecar)
-            commands::list_custom_stations,
-            commands::add_custom_station,
-            commands::delete_custom_station,
-            commands::reorder_custom_stations,
-            mpv::media_tools_status,
-            mpv::youtube_play,
-            mpv::youtube_pause,
-            mpv::youtube_resume,
-            mpv::youtube_stop,
-            mpv::youtube_set_volume,
-            mpv::youtube_prewarm,
             commands::db_stats,
             commands::delete_all_data,
             commands::ping_url,
@@ -376,9 +353,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Cortex")
         .run(|_app, event| {
-            // Tear down the headless mpv music sidecar when the app exits.
             if let tauri::RunEvent::Exit = event {
-                mpv::shutdown();
                 docling::cancel_all();
             }
         });

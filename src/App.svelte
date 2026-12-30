@@ -7,7 +7,6 @@
   import GlobalSearch from "./components/GlobalSearch.svelte";
   import ToastStack from "./components/ToastStack.svelte";
   import DiffModal from "./components/DiffModal.svelte";
-  import MusicPanel from "./components/MusicPanel.svelte";
   import SourceMetaModal from "./components/SourceMetaModal.svelte";
   import LeaderPane from "./components/LeaderPane.svelte";
   import ChatPanel from "./components/ChatPanel.svelte";
@@ -209,8 +208,8 @@
       if (e.key === "Escape") {
         // 1. Close any transient overlay first.
         if (app.findOpen) { app.findOpen = false; return; }
-        if (app.cmdkOpen || app.leaderOpen || app.musicOpen || app.searchOpen) {
-          app.cmdkOpen = false; app.leaderOpen = false; app.musicOpen = false; app.searchOpen = false; return;
+        if (app.cmdkOpen || app.leaderOpen || app.searchOpen) {
+          app.cmdkOpen = false; app.leaderOpen = false; app.searchOpen = false; return;
         }
         if ((window as any).__cortexModalOpen) return; // modals handle their own Esc
         // 2. In a text field (e.g. the chat compose box) Esc just leaves edit mode.
@@ -266,7 +265,6 @@
       if (e.key === k.toggleSidebar) { app.toggleSidebar(); return; }
       if (e.key === k.newSubject) { e.preventDefault(); app.setView("add-subject"); return; }
       if (e.key === k.cycleTheme) { app.cycleTheme(); return; }
-      if (e.key === k.music) { app.musicOpen = true; return; }
       if (e.key === k.insert) {
         const ta = document.querySelector<HTMLTextAreaElement>(".compose-box textarea");
         if (ta) { e.preventDefault(); ta.focus(); app.setMode("INS"); }
@@ -391,7 +389,6 @@
     <LeaderPane />
     <HelpOverlay />
     <DiffModal />
-    <MusicPanel />
     <SourceMetaModal />
     <Dialog />
     <EditModal />

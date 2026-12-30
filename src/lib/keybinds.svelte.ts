@@ -12,7 +12,6 @@ export type Action =
   | "toggleSidebar"
   | "newSubject"
   | "cycleTheme"
-  | "music"
   | "insert"
   | "dashboard" // pressed after the `g` prefix
   | "help"
@@ -25,7 +24,6 @@ export const ACTION_LABELS: Record<Action, string> = {
   toggleSidebar: "Toggle sidebar",
   newSubject: "New subject",
   cycleTheme: "Cycle theme",
-  music: "Music panel",
   insert: "Insert / focus compose",
   dashboard: "Go to dashboard (after g)",
   help: "Help overlay",
@@ -34,7 +32,7 @@ export const ACTION_LABELS: Record<Action, string> = {
 
 export const ACTION_ORDER: Action[] = [
   "cmdk", "leader", "toggleChat", "toggleSidebar", "newSubject",
-  "cycleTheme", "music", "insert", "dashboard", "help", "dismissToast",
+  "cycleTheme", "insert", "dashboard", "help", "dismissToast",
 ];
 
 export const HELIX_BINDS: Record<Action, string> = {
@@ -44,7 +42,6 @@ export const HELIX_BINDS: Record<Action, string> = {
   toggleSidebar: "b",
   newSubject: "n",
   cycleTheme: "t",
-  music: "m",
   insert: "i",
   dashboard: "d",
   help: "?",
@@ -81,7 +78,6 @@ export const LEADER_ACTIONS: LeaderAction[] = [
   { key: "a", label: "Calendar",    detail: "events & tasks" },
   { key: "i", label: "Insights",    detail: "study analytics" },
   { key: "t", label: "Theme",       detail: "cycle Omarchy theme" },
-  { key: "m", label: "Music",       detail: "study sound panel" },
   { key: "p", label: "Pomodoro",    detail: "focus timer + bonsai" },
   { key: "b", label: "Sidebar",     detail: "minimize / show navbar" },
   { key: ",", label: "Settings",    detail: "open preferences" },

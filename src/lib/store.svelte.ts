@@ -4,7 +4,6 @@
 
 import * as api from "./api";
 import type { Subject, Source } from "./api";
-import { music, BUILTIN_STATION_IDS, builtinStationUrl, builtinStationUrls } from "./music";
 import { keybinds } from "./keybinds.svelte";
 import { isMobile } from "./platform";
 
@@ -47,7 +46,6 @@ export const THEME_LABELS: Record<Theme, string> = {
   kanagawa: "Kanagawa",
 };
 
-export type Music = { current: string; playing: boolean; volume: number };
 
 export type PomoPhase = "work" | "break" | "long";
 
@@ -437,22 +435,6 @@ class AppStore {
       this.chatBusy = false;
     }
   }
-  // Backing state for the music panel. Exposed via get/set so opening it can
-  // prewarm the resolved-stream cache for EVERY station (built-in + custom) —
-  // any station the user clicks next then starts near-instantly. All existing
-  // `app.musicOpen = true/false` call sites keep working unchanged.
-  #musicOpen = $state(false);
-  get musicOpen() {
-    return this.#musicOpen;
-  }
-  set musicOpen(open: boolean) {
-    const wasClosed = !this.#musicOpen;
-    this.#musicOpen = open;
-    if (open && wasClosed) {
-      const urls = [...builtinStationUrls(), ...this.customStations.map((s) => s.url)];
-      api.youtubePrewarm(urls).catch(() => {});
-    }
-  }
   diffOpen = $state(false);
   helpOpen = $state(false);
   pomodoroOpen = $state(false);
@@ -471,18 +453,8 @@ class AppStore {
   // rich multi-field edit modal (subjects/topics/sources fully editable)
   editing = $state<EditTarget | null>(null);
   pending = $state(0); // cheatsheet draft sections awaiting review (real count set by Cheatsheet view)
-  // playing starts false — browsers block autoplay until a user gesture.
-  music = $state<Music>({ current: "lofi", playing: false, volume: 60 });
-  // True while a stream/mpv station is connecting, so the panel can show a
-  // buffering indicator instead of looking frozen.
-  musicBuffering = $state(false);
   // Global semantic search overlay (Ctrl+K).
   searchOpen = $state(false);
-  // User-added YouTube/URL stations (streamed ad-free via the mpv sidecar).
-  customStations = $state<api.CustomStation[]>([]);
-  // Favourited station ids (built-in or custom), pinned to a "Favourites" group
-  // in the music panel. Persisted as a JSON setting.
-  stationFavs = $state<string[]>([]);
   // Pull diagrams/images from the homelab SearXNG into cheatsheets & chat. On by
   // default once a SearXNG server is connected; toggle lives in Settings → Homelab.
   webImagesEnabled = $state(false);
@@ -497,16 +469,6 @@ class AppStore {
     // Safety net: never let the window stay hidden if init stalls or throws
     // before the normal reveal below.
     setTimeout(() => void this.revealWindow(), 3000);
-    // Surface stream/playback failures instead of swallowing them.
-    music.onError = (m) => this.pushToast({ kind: "warning", title: "Music", body: m });
-    // The engine is the authority on playback state: a failed stream/mpv start
-    // flips the icon back to paused, and buffering drives the panel spinner.
-    music.onState = (s) => {
-      if (this.music.playing !== s.playing) this.music = { ...this.music, playing: s.playing };
-      this.musicBuffering = s.buffering;
-    };
-    // Tray menu "Play / pause music" (works while the window is hidden).
-    void api.onTrayMusicToggle(() => this.toggleMusic());
     void api.onTrayGoDashboard(() => this.setView("dashboard"));
     // Background auto-summary finished → tell the user where to find it.
     void api.onNoteCreated(() => {
@@ -642,44 +604,6 @@ class AppStore {
             ? true
             : hasSearx;
       }
-      // Load user-added YouTube/URL stations so they show in the music panel —
-      // before restoring the default station, which may be one of them.
-      this.customStations = await api.listCustomStations().catch(() => []);
-      // Restore the saved default station only if it still exists (a deleted
-      // custom station would otherwise silently fall back mid-playback).
-      {
-        const saved = all["default_station"];
-        if (
-          saved &&
-          (BUILTIN_STATION_IDS.includes(saved) || this.customStations.some((s) => s.id === saved))
-        ) {
-          this.music = { ...this.music, current: saved };
-        }
-        // Prewarm the resolved-stream cache for whatever station will play first
-        // (the saved default, else the "lofi" fallback) so its first play is
-        // near-instant. Fire-and-forget; never blocks startup.
-        {
-          const firstId = saved && (BUILTIN_STATION_IDS.includes(saved) || this.customStations.some((s) => s.id === saved))
-            ? saved
-            : "lofi";
-          const firstUrl =
-            this.customStations.find((s) => s.id === firstId)?.url ?? builtinStationUrl(firstId);
-          if (firstUrl) api.youtubePrewarm([firstUrl]).catch(() => {});
-        }
-      }
-      // Restore the saved volume (previously reset to 60% on every launch).
-      {
-        const vol = parseInt(all["music_volume"] ?? "", 10);
-        if (Number.isFinite(vol) && vol >= 0 && vol <= 100) {
-          this.music = { ...this.music, volume: vol };
-          music.setVolume(vol / 100);
-        }
-      }
-      try {
-        const favs = JSON.parse(all["station_favs"] ?? "[]");
-        this.stationFavs = Array.isArray(favs) ? favs.filter((x) => typeof x === "string") : [];
-      } catch { this.stationFavs = []; }
-      if (all["autoplay"] === "true") this.toggleMusic();
       // Restore focus-timer (pomodoro) durations.
       for (const k of ["workMin", "breakMin", "longBreakMin", "sessionsBeforeLong"] as const) {
         const v = parseInt(all["pomo_" + k] ?? "", 10);
@@ -1285,79 +1209,6 @@ class AppStore {
       title: "Theme synced",
       body: `Matched Omarchy palette → ${THEME_LABELS[next]}.`,
     });
-  }
-
-  // ---- music (continuous; driven by lib/music controller) ----
-  toggleMusic() {
-    const playing = !this.music.playing;
-    this.music = { ...this.music, playing };
-    if (playing) music.resume();
-    else music.pause();
-  }
-  pickStation(id: string) {
-    this.music = { ...this.music, current: id, playing: true };
-    const cs = this.customStations.find((s) => s.id === id);
-    if (cs) music.playYoutube(id, cs.url);
-    else music.play(id);
-  }
-  #volumeTimer: ReturnType<typeof setTimeout> | null = null;
-  setVolume(v: number) {
-    this.music = { ...this.music, volume: v };
-    music.setVolume(v / 100);
-    // Persist (debounced — the slider fires continuously while dragging).
-    if (this.#volumeTimer) clearTimeout(this.#volumeTimer);
-    this.#volumeTimer = setTimeout(() => {
-      api.setSetting("music_volume", String(Math.round(v))).catch(() => {});
-    }, 500);
-  }
-
-  /** Add a user station that streams from a pasted URL (YouTube video/live). */
-  async addCustomStation(name: string, url: string, kind = "youtube") {
-    try {
-      const st = await api.addCustomStation(name.trim(), url.trim(), kind);
-      this.customStations = [...this.customStations, st];
-      return st;
-    } catch (e) {
-      this.pushToast({ kind: "error", title: "Couldn't add station", body: String(e) });
-      return null;
-    }
-  }
-  async removeCustomStation(id: string) {
-    try {
-      await api.deleteCustomStation(id);
-      this.customStations = this.customStations.filter((s) => s.id !== id);
-      // Drop it from favourites too so we don't keep a dangling id.
-      if (this.stationFavs.includes(id)) this.toggleStationFav(id);
-      // If the deleted station was playing, stop and fall back to the default.
-      if (this.music.current === id) {
-        music.pause();
-        this.music = { ...this.music, current: "lofi", playing: false };
-      }
-    } catch (e) {
-      this.pushToast({ kind: "error", title: "Couldn't remove station", body: String(e) });
-    }
-  }
-
-  /** Toggle a station (built-in or custom) in/out of Favourites; persists. */
-  toggleStationFav(id: string) {
-    this.stationFavs = this.stationFavs.includes(id)
-      ? this.stationFavs.filter((x) => x !== id)
-      : [...this.stationFavs, id];
-    api.setSetting("station_favs", JSON.stringify(this.stationFavs)).catch(() => {});
-  }
-
-  /** Persist a drag-reordering of the user's custom stations. */
-  async reorderCustomStations(ids: string[]) {
-    const byId = new Map(this.customStations.map((s) => [s.id, s]));
-    this.customStations = ids
-      .map((id) => byId.get(id))
-      .filter(Boolean) as api.CustomStation[];
-    try {
-      await api.reorderCustomStations(ids);
-    } catch (e) {
-      this.pushToast({ kind: "error", title: "Reorder failed", body: String(e) });
-      this.customStations = await api.listCustomStations().catch(() => this.customStations);
-    }
   }
 
   // ---- rich edit modal ----

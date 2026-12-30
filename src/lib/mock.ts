@@ -1,12 +1,11 @@
 // Demo fixtures for the few screens whose backend isn't wired yet (the cheatsheet
-// diff preview, the study-session flashcards/quiz, and the music station list).
+// diff preview and the study-session flashcards/quiz).
 // Real data (subjects/topics/sources/chunks/search/chat) comes from the Rust
 // backend via api.ts. The old seeded cheatsheet/chat/materials/search fixtures
 // were removed once those views moved to real data.
 
 export interface DiffChange { type: "ctx" | "add" | "del"; text: string }
 export interface DiffSection { id: string; title: string; changes: DiffChange[] }
-export interface Station { id: string; name: string; kind: string; cat: string; ico: string }
 
 export const diff = {
   source: "cp-algorithms.com/dp",
@@ -47,22 +46,6 @@ export const diff = {
     },
   ] as DiffSection[],
 };
-
-// Built-in stations, all streamed ad-free through the mpv sidecar (see
-// src/lib/music.ts for the matching ids → YouTube URLs). Songs first, then
-// noises — the music panel renders them in this order under one "Stations"
-// header. Ids must match music.ts so playback resolves.
-export const stations: Station[] = [
-  // ── songs ──
-  { id: "synthwave", name: "Neon Drive", kind: "synthwave", cat: "Stations", ico: "music" },
-  { id: "lofi", name: "Lofi Girl", kind: "lofi hip-hop", cat: "Stations", ico: "music" },
-  { id: "jazz", name: "Late Night Keys", kind: "jazz", cat: "Stations", ico: "music" },
-  { id: "classical", name: "Grand Hall", kind: "classical", cat: "Stations", ico: "music" },
-  // ── noises ──
-  { id: "rain", name: "Rainfall", kind: "rain noise", cat: "Stations", ico: "waveform" },
-  { id: "forest", name: "Forest Floor", kind: "forest noise", cat: "Stations", ico: "waveform" },
-  { id: "binaural", name: "Deep Focus 40 Hz", kind: "40 Hz binaural", cat: "Stations", ico: "bolt" },
-];
 
 // Flashcards for the study session (Anki-style)
 export const flashcards = [

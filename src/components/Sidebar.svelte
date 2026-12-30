@@ -3,7 +3,6 @@
   import { topicGlyph } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import ResizeHandle from "./ResizeHandle.svelte";
-  import { stations } from "../lib/mock";
   import { moveItem, reorderable } from "../lib/dnd";
   import logo from "../assets/cortex-logo.png";
 
@@ -16,9 +15,6 @@
     app.reorderTopics(subjectId, moveItem(ids, from, to));
   }
 
-  const stationName = $derived(
-    stations.find((s) => s.id === app.music.current)?.name ?? "Study sound"
-  );
 
   // Local state: which subject is expanded in the tree
   let expanded = $state<string | null>(null);
@@ -353,35 +349,6 @@
   >
     <Icon name="settings" size={14} /> Settings
   </button>
-
-  <!-- Music mini row — opens the study-sound panel -->
-  <div
-    class="sb-music"
-    role="button"
-    tabindex="0"
-    title="Study sound (m)"
-    onclick={() => (app.musicOpen = true)}
-    onkeydown={(e) => e.key === "Enter" && (app.musicOpen = true)}
-  >
-    <div class="m-art">
-      {#if app.music.playing}
-        <span class="eq"><i></i><i></i><i></i><i></i></span>
-      {:else}
-        <Icon name="music" size={14} color="var(--accent-fg)" />
-      {/if}
-    </div>
-    <div style:flex="1" style:min-width="0">
-      <div class="m-name">{stationName}</div>
-      <div class="m-sub">lo-fi · ad-free study</div>
-    </div>
-    <button
-      class="m-play"
-      title={app.music.playing ? "Pause" : "Play"}
-      onclick={(e) => { e.stopPropagation(); app.toggleMusic(); }}
-    >
-      <Icon name={app.music.playing ? "pause" : "play"} size={14} />
-    </button>
-  </div>
 
   <ResizeHandle
     side="right"

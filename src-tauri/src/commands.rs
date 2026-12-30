@@ -3583,8 +3583,7 @@ pub fn dependency_status() -> DependencyReport {
         Dep { name: "Audio conversion", detail: "ffmpeg", bins: &["ffmpeg"], pac: "ffmpeg", apt: "ffmpeg", dnf: "ffmpeg", brew: "ffmpeg", pip: false },
         Dep { name: "OCR (scanned PDFs/images)", detail: "Tesseract", bins: &["tesseract"], pac: "tesseract tesseract-data-eng", apt: "tesseract-ocr", dnf: "tesseract", brew: "tesseract", pip: false },
         Dep { name: "Local transcription", detail: "openai-whisper", bins: &["whisper", "whisper-cli", "main"], pac: "", apt: "", dnf: "", brew: "", pip: true },
-        Dep { name: "YouTube ingest", detail: "yt-dlp (auto-downloaded if missing)", bins: &["yt-dlp"], pac: "yt-dlp", apt: "yt-dlp", dnf: "yt-dlp", brew: "yt-dlp", pip: false },
-        Dep { name: "Music playback", detail: "mpv", bins: &["mpv"], pac: "mpv", apt: "mpv", dnf: "mpv", brew: "mpv", pip: false },
+        Dep { name: "YouTube ingest", detail: "yt-dlp (bundled in release builds)", bins: &["yt-dlp"], pac: "yt-dlp", apt: "yt-dlp", dnf: "yt-dlp", brew: "yt-dlp", pip: false },
     ];
     let mgr = detect_pkg_manager();
     let mut deps = Vec::new();
@@ -3629,7 +3628,7 @@ pub fn dependency_status() -> DependencyReport {
         note: if mgr == "winget" {
             "Install these via your package manager of choice.".into()
         } else {
-            "Run this in a terminal. yt-dlp is also auto-downloaded by Cortex when needed.".into()
+            "Run this in a terminal. Release builds already include yt-dlp.".into()
         },
     }
 }
@@ -4774,37 +4773,6 @@ pub fn list_memory(state: State<AppState>) -> Result<Vec<Memory>> {
 pub fn delete_memory(state: State<AppState>, id: String) -> Result<()> {
     let c = state.db.lock().unwrap();
     repo::delete_memory(&c, &id)
-}
-
-// ---- custom music stations --------------------------------------------
-
-#[tauri::command]
-pub fn list_custom_stations(state: State<AppState>) -> Result<Vec<CustomStation>> {
-    let c = state.db.lock().unwrap();
-    repo::list_custom_stations(&c)
-}
-
-#[tauri::command]
-pub fn add_custom_station(
-    state: State<AppState>,
-    name: String,
-    url: String,
-    kind: Option<String>,
-) -> Result<CustomStation> {
-    let c = state.db.lock().unwrap();
-    repo::insert_custom_station(&c, &name, &url, kind.as_deref().unwrap_or("youtube"))
-}
-
-#[tauri::command]
-pub fn delete_custom_station(state: State<AppState>, id: String) -> Result<()> {
-    let c = state.db.lock().unwrap();
-    repo::delete_custom_station(&c, &id)
-}
-
-#[tauri::command]
-pub fn reorder_custom_stations(state: State<AppState>, ids: Vec<String>) -> Result<()> {
-    let c = state.db.lock().unwrap();
-    repo::reorder_custom_stations(&c, &ids)
 }
 
 // ---- data maintenance -------------------------------------------------

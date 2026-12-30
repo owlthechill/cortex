@@ -3,8 +3,8 @@
 // inside the installer — the user never has to install them by hand.
 //
 // Bundled here (a single file on every platform):
-//   • yt-dlp  — YouTube ingest + music streaming
-// (poppler / ffmpeg / mpv are deliberately NOT bundled — see README/Trello.)
+//   • yt-dlp  — YouTube ingest
+// (poppler / ffmpeg are deliberately NOT bundled — see README/Trello.)
 //
 // Idempotent: skips a binary that's already present. Runs before `tauri dev`
 // and `tauri build` (wired into beforeDev/BuildCommand) so local Linux dev keeps

@@ -9,7 +9,6 @@
   import Picker from "../components/Picker.svelte";
   import ModelSearch from "../components/ModelSearch.svelte";
   import { loadOpenRouterModels, type OrModel } from "../lib/openrouter";
-  import { stations } from "../lib/mock";
   import { keybinds, ACTION_LABELS, ACTION_ORDER, LEADER_ACTIONS } from "../lib/keybinds.svelte";
   import type { Action } from "../lib/keybinds.svelte";
   import type { Snippet } from "svelte";
@@ -585,40 +584,14 @@
   }
 
   // ---- audio state ----
-  let autoplay = $state(false);
-  let station  = $state("lofi");
   let voiceA   = $state("maya");
   let voiceB   = $state("theo");
 
   // Set true only once the mount hydration below has loaded persisted values.
   // The persist $effects fire immediately on mount with their *default* values;
   // without this guard, opening Settings would clobber saved settings (e.g. it
-  // silently reset default_station to "lofi" on every visit).
+  // silently reset the voices on every visit).
   let loaded = $state(false);
-
-  // Built-in + user-added stations, so the Default-station picker shows them all.
-  const allStations = $derived([
-    ...stations.map((s) => ({ id: s.id, label: s.name })),
-    ...app.customStations.map((s) => ({ id: s.id, label: s.name })),
-  ]);
-
-  // Stream-tool detection for the YouTube-audio engine (mpv sidecar).
-  let mediaTools = $state<api.MediaTools | null>(null);
-  $effect(() => {
-    if (tab === "audio" && mediaTools === null) {
-      api.mediaToolsStatus().then((t) => (mediaTools = t)).catch(() => {});
-    }
-  });
-
-  // persist audio on change. NOTE: never read app.music here — reading + writing
-  // it in one effect creates a self-triggering reactive loop (crashes the view).
-  // The live-player sync happens in the Picker's onChange handler instead.
-  $effect(() => {
-    const st = station;
-    const ap = autoplay;
-    if (!loaded) return;
-    api.setSettings({ default_station: st, autoplay: String(ap) }).catch(() => {});
-  });
 
   // persist host voices on change
   $effect(() => {
@@ -629,7 +602,7 @@
   });
 
   // ---- window behaviour ----
-  // Default ON: closing the window hides to the tray so ingest/generation/music
+  // Default ON: closing the window hides to the tray so ingest/generation
   // keep running; the backend treats anything but "false" as enabled.
   let closeToTray = $state(true);
   function toggleCloseToTray() {
@@ -776,9 +749,7 @@
       // Window behaviour (default ON: closing hides to the tray)
       if (s.close_to_tray !== undefined) closeToTray = s.close_to_tray !== "false";
 
-      // Audio: default station, autoplay, host voices
-      if (s.default_station) station = s.default_station;
-      if (s.autoplay !== undefined) autoplay = s.autoplay === "true";
+      // Audio: host voices
       if (s.voice_a) voiceA = s.voice_a;
       if (s.voice_b) voiceB = s.voice_b;
 
@@ -1437,7 +1408,7 @@ Notes: {about}</pre>
             <div class="set-row">
               <div class="set-row-l">
                 <div class="set-row-t">Close to tray</div>
-                <div class="set-row-d">Closing the window keeps Cortex running in the tray — ingest, generation and music continue. Quit from the tray menu.</div>
+                <div class="set-row-d">Closing the window keeps Cortex running in the tray — ingest and generation continue. Quit from the tray menu.</div>
               </div>
               <div class="set-row-r">
                 <button type="button" class={"st-toggle" + (closeToTray ? " on" : "")} onclick={toggleCloseToTray} role="switch" aria-checked={closeToTray} aria-label="close to tray"><span class="st-knob"></span></button>
@@ -1869,74 +1840,9 @@ Notes: {about}</pre>
       <div class="set-pane">
         <header class="set-head">
           <div class="eyebrow">Audio</div>
-          <h1 class="set-title">Study sound & voices</h1>
-          <p class="set-sub">Defaults for the music player and generated audio overviews.</p>
+          <h1 class="set-title">Focus timer & voices</h1>
+          <p class="set-sub">Session lengths and the hosts of generated audio overviews.</p>
         </header>
-
-        <!-- Music is cut on mobile (no mpv/yt-dlp sidecars) — hide its settings. -->
-        {#if !isMobile}
-        <section class="set-group">
-          <div class="set-group-h"><h3 class="set-group-t">Study music</h3></div>
-          <div class="set-card">
-            <div class="set-row">
-              <div class="set-row-l"><div class="set-row-t">Default station</div></div>
-              <div class="set-row-r">
-                <Picker
-                  value={station}
-                  onChange={(v) => { station = v; app.music = { ...app.music, current: v }; }}
-                  options={allStations}
-                />
-              </div>
-            </div>
-            <div class="set-row">
-              <div class="set-row-l"><div class="set-row-t">Autoplay on launch</div></div>
-              <div class="set-row-r">
-                <button type="button" class={"st-toggle" + (autoplay ? " on" : "")} onclick={() => (autoplay = !autoplay)} role="switch" aria-checked={autoplay} aria-label="autoplay"><span class="st-knob"></span></button>
-              </div>
-            </div>
-          </div>
-        </section>
-        {/if}
-
-        <!-- YouTube streaming needs the mpv + yt-dlp sidecars, which don't ship on
-             mobile — hide the whole section there. -->
-        {#if !isMobile}
-        <section class="set-group">
-          <div class="set-group-h">
-            <h3 class="set-group-t">YouTube streaming</h3>
-            <p class="set-group-d">Paste a YouTube video or livestream URL in the music panel to stream it ad-free. Uses a headless <span class="mono">mpv</span> + <span class="mono">yt-dlp</span> (auto-downloaded on first use). Nothing is bundled — only the URL is saved.</p>
-          </div>
-          <div class="set-card">
-            <div class="set-row">
-              <div class="set-row-l"><div class="set-row-t">Tools</div></div>
-              <div class="set-row-r">
-                {#if mediaTools}
-                  <span class="mono" style="color:{mediaTools.mpv ? 'var(--ok)' : 'var(--danger,#e06c75)'}">
-                    <Icon name={mediaTools.mpv ? "check" : "x"} size={12} /> mpv
-                  </span>
-                  <span class="mono" style="margin-left:14px;color:{mediaTools.ffmpeg ? 'var(--ok)' : 'var(--danger,#e06c75)'}">
-                    <Icon name={mediaTools.ffmpeg ? "check" : "x"} size={12} /> ffmpeg
-                  </span>
-                  <span class="mono" style="margin-left:14px;color:{mediaTools.ytdlp ? 'var(--ok)' : 'var(--warn)'}">
-                    <Icon name={mediaTools.ytdlp ? "check" : "refresh"} size={12} /> yt-dlp
-                  </span>
-                {:else}
-                  <span class="mono faint">…</span>
-                {/if}
-              </div>
-            </div>
-            {#if mediaTools && !mediaTools.mpv}
-              <div class="set-row">
-                <div class="set-row-l"><div class="set-row-d">Install mpv to enable YouTube streaming: <span class="mono">sudo pacman -S mpv</span></div></div>
-              </div>
-            {:else if mediaTools && !mediaTools.ytdlp}
-              <div class="set-row">
-                <div class="set-row-l"><div class="set-row-d">yt-dlp will be downloaded automatically the first time you play a YouTube station.</div></div>
-              </div>
-            {/if}
-          </div>
-        </section>
-        {/if}
 
         <section class="set-group">
           <div class="set-group-h">

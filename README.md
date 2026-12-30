@@ -100,7 +100,7 @@ NotebookLM is great, but it's a web product: your sources live on someone else's
 - **Notes**, plus an **automatic lecture summary** saved to Notes after each audio transcription.
 - **Insights** — a study-analytics dashboard: GitHub-style year heatmap of focus hours (pomodoro + passive in-app time), reviews/accuracy/streaks, a 7-day due forecast, and a "topics needing work" ranking.
 - **Global semantic search** (`Ctrl+K`) across notes, sources, transcripts, events, and materials — exact matches first, vector hits as related content.
-- A **Pomodoro** focus timer and background **music**: curated study-music stations (lofi, synthwave, jazz, classical, rain, forest, 40 Hz) played through a headless mpv sidecar, plus your own custom stations.
+- A **Pomodoro** focus timer.
 
 ### Own your data
 - **Anki `.apkg` import _and_ export** for flashcard decks, **PDF export**, and a portable **SQLite dump**.
@@ -109,7 +109,7 @@ NotebookLM is great, but it's a web product: your sources live on someone else's
 ### Built for power users
 - **Helix-style modal keyboard engine** with a command palette, leader keys, and fully customizable bindings.
 - **10 themes** and live re-skinning (designed to follow the Omarchy palette).
-- **Close-to-tray** — closing the window keeps ingest/generation/music running behind a tray icon (Open · Play/Pause · Quit); reminders become OS notifications while hidden.
+- **Close-to-tray** — closing the window keeps ingest/generation running behind a tray icon (Open · Quit); reminders become OS notifications while hidden.
 - **Notifications** — tapping a Cortex notification on your phone opens the lecture's subject or the calendar day.
 - A responsive shell that stays intentional when tiled narrow (drawer sidebar below 1080px).
 
@@ -175,7 +175,7 @@ activity for the analytics dashboard) — your real library is never touched:
 Under the hood: `CORTEX_DATA_DIR` points the app at a separate folder and
 `CORTEX_DEMO=1` seeds that empty DB. Set those two env vars yourself to script it.
 
-> **Most tools ship inside the release builds.** `yt-dlp` (YouTube + music)
+> **Most tools ship inside the release builds.** `yt-dlp` (YouTube)
 > is bundled as a sidecar by
 > [`scripts/fetch-sidecars.mjs`](scripts/fetch-sidecars.mjs) — no manual install.
 > The table below applies mainly to running from source or to the few heavier,
@@ -189,7 +189,7 @@ Under the hood: `CORTEX_DATA_DIR` points the app at a separate folder and
 | Local models | [Ollama](https://ollama.com) (local or homelab) | keyless chat + embeddings |
 | Slide previews (optional) | LibreOffice (`soffice`) | DOCX/PPTX **text ingests natively with no tools**; LibreOffice is only needed for the faithful rendered-PDF preview. On Windows/macOS you don't have to install it — the doc still ingests, just without slide thumbnails. |
 | PDF text | `pdftotext` (poppler) | faster & cleaner than OCR |
-| YouTube + music | [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (**bundled**) + [`mpv`](https://mpv.io/) for playback | yt-dlp ships with the app; mpv still system-installed |
+| YouTube | [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (**bundled**) | yt-dlp ships with the app |
 
 > **One-command homelab backend.** Don't want to set these up by hand? The
 > [`homelab/`](homelab/) folder has a `docker compose` stack that runs SearXNG,
@@ -229,7 +229,6 @@ src-tauri/src/
   notes.rs                  notes
   calendar.rs  review.rs    deadlines/calendar · FSRS scheduling
   exam.rs  analytics.rs   timed exams + grading · study analytics
-  mpv.rs                   background music playback
   migrations/              versioned SQLite schema
 ```
 

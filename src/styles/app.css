@@ -58,16 +58,6 @@
 .sb-src { display: flex; align-items: center; gap: 7px; height: 24px; padding: 0 8px 0 20px; border-radius: var(--rad-2); cursor: pointer; color: var(--fg-faint); font-size: var(--t-xs); }
 .sb-src:hover { background: var(--surface-2); color: var(--fg); }
 
-.sb-music { flex: none; border-top: 1px solid var(--border); padding: 9px 10px; display: flex; align-items: center; gap: 9px; cursor: pointer; }
-.sb-music:hover { background: var(--surface); }
-.sb-music .m-art { width: 30px; height: 30px; border-radius: var(--rad-2); background: linear-gradient(135deg, var(--accent-dim), var(--surface-3)); display: grid; place-items: center; flex: none; }
-.sb-music .m-name { font-size: var(--t-xs); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-music .m-sub { font-size: var(--t-2xs); color: var(--fg-faint); }
-.sb-music .m-play { color: var(--fg-muted); }
-.eq { display: inline-flex; gap: 1.5px; align-items: flex-end; height: 10px; }
-.eq i { width: 2px; background: var(--accent); animation: eqp 0.9s ease-in-out infinite; }
-.eq i:nth-child(2){ animation-delay: .15s } .eq i:nth-child(3){ animation-delay: .3s } .eq i:nth-child(4){ animation-delay: .45s }
-@keyframes eqp { 0%,100%{ height: 3px } 50%{ height: 10px } }
 
 /* ============ WORKSPACE ============ */
 .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -535,48 +525,6 @@
   .sv-chat { height: 44%; border-left: none; border-top: 1px solid var(--border); }
   .sv-source { height: 56%; }
 }
-
-/* ============ MUSIC PANEL ============ */
-.music-overlay { z-index: 86; }
-.music-modal { width: min(460px, 94vw); max-height: 84vh; margin-top: 9vh; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--rad-4); box-shadow: var(--shadow-pop); overflow: hidden; animation: popIn var(--dur) var(--ease); }
-.music-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 18px; border-bottom: 1px solid var(--border); }
-.music-head .mh-title { font-size: var(--t-md); color: var(--fg-bright); font-weight: 600; margin-top: 4px; }
-.music-now { display: flex; align-items: center; gap: 13px; padding: 15px 18px; background: var(--bg-sunken); border-bottom: 1px solid var(--border); }
-.mn-art { width: 50px; height: 50px; border-radius: var(--rad-3); background: linear-gradient(135deg, var(--accent-dim), var(--surface-3)); display: grid; place-items: center; flex: none; }
-.mn-info { flex: 1; min-width: 0; }
-.mn-name { font-size: var(--t-md); color: var(--fg-bright); font-weight: 500; }
-.mn-sub { font-size: var(--t-xs); color: var(--fg-faint); margin-top: 2px; }
-.mn-play { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--fg-bright); cursor: pointer; display: grid; place-items: center; flex: none; }
-.mn-play:hover { border-color: var(--accent); color: var(--accent); }
-.music-vol { display: flex; align-items: center; gap: 11px; padding: 12px 18px; border-bottom: 1px solid var(--border); }
-.music-vol input[type=range] { flex: 1; accent-color: var(--accent); height: 3px; }
-.music-list { overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
-.music-cat { font-size: var(--t-2xs); letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-faint); padding: 9px 10px 5px; }
-.station { display: flex; align-items: center; gap: 12px; padding: 9px 11px; border-radius: var(--rad-2); cursor: pointer; color: var(--fg-muted); }
-.station:hover { background: var(--surface-2); color: var(--fg-bright); }
-.station.on { background: var(--surface-3); color: var(--fg-bright); }
-.station .st-art { width: 32px; height: 32px; border-radius: var(--rad-2); display: grid; place-items: center; flex: none; border: 1px solid var(--border-strong); }
-.station .st-name { flex: 1; font-size: var(--t-sm); }
-.station .st-kind { font-size: var(--t-2xs); color: var(--fg-faint); }
-.station.on .st-kind { color: var(--accent); }
-.station .st-eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; }
-.station .st-eq i { width: 2.5px; background: var(--accent); border-radius: 2px; animation: eqp 0.9s ease-in-out infinite; }
-.station .st-eq i:nth-child(2){ animation-delay: .15s } .station .st-eq i:nth-child(3){ animation-delay: .3s }
-/* delete affordance on user-added stations (hidden until row hover) */
-.station .st-del { flex: none; opacity: 0; margin-left: 4px; }
-.station:hover .st-del, .station.on .st-del { opacity: 0.7; }
-.station .st-del:hover { opacity: 1; }
-/* add-your-own station form + trigger */
-.music-add { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 4px; }
-.music-add-actions { display: flex; justify-content: flex-end; gap: 6px; }
-.music-add-btn {
-  display: flex; align-items: center; justify-content: center; gap: 6px;
-  margin: 6px 10px 2px; padding: 9px; border-radius: var(--rad-2);
-  border: 1px dashed var(--border-strong); background: transparent;
-  color: var(--fg-muted); cursor: pointer; font-size: var(--t-sm);
-  transition: color var(--dur), border-color var(--dur);
-}
-.music-add-btn:hover { color: var(--fg-bright); border-color: var(--accent); }
 
 /* ============ CHAT SOURCE SWITCHER ============ */
 .scope-srcwrap { position: relative; display: inline-flex; min-width: 0; }
@@ -1147,6 +1095,3 @@ body.reorder-active, body.reorder-active * { cursor: grabbing !important; user-s
 /* Coverage warning when a sheet didn't synthesize every source. */
 .cs-cov-warn { color: var(--warn); font-weight: 600; }
 
-/* Music station favourite star: subtle until hovered or favourited. */
-.station .st-fav { opacity: 0.3; flex: none; }
-.station:hover .st-fav, .station .st-fav.on { opacity: 1; }
