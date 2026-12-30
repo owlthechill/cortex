@@ -48,14 +48,6 @@ pub fn from_input(value: &str) -> Option<String> {
     Some(value.replace(MASK, ""))
 }
 
-/// The stored value when the webview sends back the mask, otherwise what it sent.
-pub fn resolve_input(conn: &Connection, key: &str, value: String) -> String {
-    match from_input(&value) {
-        Some(v) => v,
-        None => crate::repo::get_setting(conn, key).ok().flatten().unwrap_or_default(),
-    }
-}
-
 /// Pick the platform credential store. Called once at startup; if the store can't be
 /// reached, secrets stay in SQLite for this run.
 pub fn init() {

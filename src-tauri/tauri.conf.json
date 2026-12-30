@@ -39,9 +39,7 @@
       "../tools/pdf/pdf_notes.py.lock": "pdf/pdf_notes.py.lock"
     },
     "externalBin": [
-      "binaries/yt-dlp",
-      "binaries/age",
-      "binaries/rclone"
+      "binaries/yt-dlp"
     ],
     "icon": [
       "icons/32x32.png",

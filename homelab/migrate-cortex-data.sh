@@ -5,8 +5,8 @@
 # declarative stack (cortex.nix) runs as ROOTFUL podman (system units). Their
 # named volumes share the SAME names but live in DIFFERENT storage, so podman
 # will NOT see the old data automatically. This copies the old volume contents
-# into the new (system) volumes so nothing is lost — your WebDAV sync library
-# (cortex-sync-data) above all, plus the cached Whisper/Ollama models.
+# into the new (system) volumes so nothing is lost — the cached Whisper/Ollama
+# models, plus the file library of the former sync service (cortex-sync-data).
 #
 # Run as root on aether AFTER `nixos-rebuild switch` has created the new units,
 # with BOTH stacks stopped:
@@ -56,5 +56,4 @@ for v in "${VOLUMES[@]}"; do
 done
 
 echo
-echo "Done. Verify the WebDAV sync library is intact (e.g. PROPFIND /sync/),"
-echo "then start the system units. The OLD rootless volumes are untouched."
+echo "Done. Start the system units. The OLD rootless volumes are untouched."

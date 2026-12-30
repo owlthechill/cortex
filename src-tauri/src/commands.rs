@@ -909,8 +909,8 @@ fn save_book(
         let origin = docling::chapter_origin(origin, first, last);
         let id = repo::insert_source(&tx, &input.subject_id, Some(&topic), &name, "pdf", Some(&origin))?;
         repo::attach_tags(&tx, &id, &input.tags)?;
-        // Each chapter needs a file under its own id (sync relies on that). A hard link
-        // takes no extra space.
+        // Each chapter needs a file under its own id (moving the data folder relies on
+        // that). A hard link takes no extra space.
         if let Some(book_file) = stored {
             let file = Path::new(book_file).with_file_name(format!("{id}.pdf"));
             std::fs::hard_link(book_file, &file)

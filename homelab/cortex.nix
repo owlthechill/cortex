@@ -1,7 +1,7 @@
 # homelab/cortex.nix — declarative NixOS deployment of the Cortex homelab backend.
 #
 # Mirrors homelab/docker-compose.yml (one Caddy proxy fronting SearXNG / Whisper
-# / WebDAV-sync / optional Ollama) using NixOS' virtualisation.oci-containers
+# / Ingest / optional Ollama) using NixOS' virtualisation.oci-containers
 # (podman). All services run in a SINGLE podman POD, so Caddy reaches them over
 # localhost — deliberately NOT a podman DNS network, because podman's aardvark-dns
 # binds :53 on the bridge gateway and fails on any host already running a resolver
@@ -15,13 +15,12 @@
 # REACHABILITY: served on the LAN (http://<host>:8080) and the tailnet
 # (https://<magicdns>.ts.net via `tailscale serve`). Nothing is public.
 #
-# DATA: named podman volumes (cortex-*-{models,data}) persist across rebuilds; the
-# WebDAV library is also backed up nightly to /var/backups/cortex. To carry data
+# DATA: named podman volumes (cortex-*-{models,data}) persist across rebuilds. To carry data
 # over from an old rootless deploy: homelab/migrate-cortex-data.sh.
 #
 # WIRING:
 #   1. import ./cortex.nix from your host config.
-#   2. add two sops secrets: cortex/sync-password, cortex/searxng-secret.
+#   2. add a sops secret: cortex/searxng-secret.
 #   3. nixos-rebuild switch; `sudo tailscale up` once if using Tailscale.
 #
 # NOTE: 8080 is a busy port — if something else owns it on your host (e.g.
@@ -31,7 +30,6 @@
 
 let
   enableOllama   = true;                     # compose `--profile ollama`
-  enableBackups  = true;                     # nightly export of the WebDAV library
   tailscaleServe = true;                     # expose over the tailnet as HTTPS
   lanInterface   = "eno2";                   # interface to open hostPort on (LAN)
   hostPort  = 8080;                          # the single published Homelab URL port
@@ -42,8 +40,7 @@ let
   whisperModel = "distil-large-v3";
   # Free Hugging Face read token for speaker diarization (see cortex-whisper).
   hfToken = "";
-  # OPTIONAL access token: bcrypt hash of the token every request (except /sync,
-  # which has its own WebDAV credentials) must present as Basic auth user
+  # OPTIONAL access token: bcrypt hash of the token every request must present as Basic auth user
   # "cortex". Generate with `caddy hash-password --plaintext 'your-token'` (or
   # `docker run --rm caddy:2-alpine caddy hash-password --plaintext 'your-token'`)
   # and paste the SAME plaintext token into Cortex → Settings → Integrations →
@@ -59,10 +56,7 @@ let
   caddyfile = pkgs.writeText "cortex-Caddyfile" ''
     :${toString proxyPort} {
       ${lib.optionalString (cortexTokenHash != "") ''
-      @cortex_protected {
-        not path /sync/* /syncd/*
-      }
-      basic_auth @cortex_protected {
+      basic_auth {
         cortex ${cortexTokenHash}
       }
       ''}
@@ -75,45 +69,25 @@ let
       handle_path /ollama/* {
         reverse_proxy localhost:11434
       }
-      handle_path /sync/* {
-        reverse_proxy localhost:80
-      }
-      handle_path /syncd/* {
-        reverse_proxy localhost:8787
-      }
       handle_path /ingest/* {
         reverse_proxy localhost:9998
       }
       handle / {
-        respond "Cortex homelab is up. Services: /searxng /whisper /ollama /sync /syncd /ingest" 200
+        respond "Cortex homelab is up. Services: /searxng /whisper /ollama /ingest" 200
       }
     }
   '';
 
   podmanBin = "${config.virtualisation.podman.package}/bin/podman";
   containerNames =
-    [ "cortex-proxy" "cortex-searxng" "cortex-whisper" "cortex-sync" "cortex-syncd" "cortex-ingest" ]
+    [ "cortex-proxy" "cortex-searxng" "cortex-whisper" "cortex-ingest" ]
     ++ lib.optional enableOllama "cortex-ollama";
   inPod = [ "--pod=cortex" ];
 in
 {
   #### Secrets (sops-nix) #####################################################
   # The encrypted values live in your sops file; these only declare them.
-  sops.secrets."cortex/sync-password" = { };
   sops.secrets."cortex/searxng-secret" = { };
-
-  # Env file for the WebDAV container (read by podman as root → 0400 is fine).
-  sops.templates."cortex-sync.env".content = ''
-    AUTH_TYPE=Basic
-    USERNAME=cortex
-    PASSWORD=${config.sops.placeholder."cortex/sync-password"}
-  '';
-
-  # Same credentials for the live-sync delta service (one pair for both).
-  sops.templates."cortex-syncd.env".content = ''
-    SYNC_USER=cortex
-    SYNC_PASSWORD=${config.sops.placeholder."cortex/sync-password"}
-  '';
 
   # SearXNG settings.yml with the secret_key injected. 0444 so the in-container
   # searxng user (rootful podman = direct uid) can read it. JSON MUST stay on
@@ -148,7 +122,7 @@ in
           "${caddyfile}:/etc/caddy/Caddyfile:ro"
           "cortex-caddy-data:/data"
         ];
-        dependsOn = [ "cortex-searxng" "cortex-whisper" "cortex-sync" "cortex-syncd" "cortex-ingest" ];
+        dependsOn = [ "cortex-searxng" "cortex-whisper" "cortex-ingest" ];
         extraOptions = inPod;
       };
 
@@ -179,23 +153,6 @@ in
           # Empty = transcription only, diarization silently skipped.
           HF_TOKEN = hfToken;
         };
-        extraOptions = inPod;
-      };
-
-      cortex-syncd = {
-        # Live sync: delta log + WebSocket push. No published image — build it
-        # once on the host from the repo:  podman build -t cortex-syncd homelab/syncd
-        image = "cortex-syncd";
-        environmentFiles = [ config.sops.templates."cortex-syncd.env".path ];
-        volumes = [ "cortex-syncd-data:/data" ];
-        extraOptions = inPod;
-      };
-
-      cortex-sync = {
-        # WebDAV target for Cortex live sync (last-write-wins DB snapshot).
-        image = "docker.io/bytemark/webdav:latest";
-        environmentFiles = [ config.sops.templates."cortex-sync.env".path ];
-        volumes = [ "cortex-sync-data:/var/lib/dav" ];
         extraOptions = inPod;
       };
 
@@ -248,32 +205,6 @@ in
     script = ''
       ${pkgs.tailscale}/bin/tailscale serve --bg --https=443 http://127.0.0.1:${toString hostPort} || true
     '';
-  };
-
-  #### Nightly backup of the WebDAV sync library ############################
-  systemd.tmpfiles.rules = lib.mkIf enableBackups [
-    "d /var/backups/cortex 0750 root root -"
-  ];
-  systemd.services.cortex-backup = lib.mkIf enableBackups {
-    description = "Back up the Cortex WebDAV sync library (cortex-sync-data)";
-    after = [ "podman-cortex-sync.service" ];
-    path = [ config.virtualisation.podman.package pkgs.coreutils pkgs.findutils ];
-    serviceConfig = { Type = "oneshot"; };
-    script = ''
-      set -euo pipefail
-      stamp=$(date +%Y%m%d-%H%M%S)
-      podman volume export cortex-sync-data -o "/var/backups/cortex/sync-data-$stamp.tar"
-      # keep the 14 most recent exports
-      ls -1t /var/backups/cortex/sync-data-*.tar | tail -n +15 | xargs -r rm -f
-    '';
-  };
-  systemd.timers.cortex-backup = lib.mkIf enableBackups {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "daily";
-      Persistent = true;
-      RandomizedDelaySec = "30m";
-    };
   };
 
   #### Firewall ##############################################################

@@ -75,7 +75,7 @@ NotebookLM is great, but it's a web product: your sources live on someone else's
 | Structure | Flat notebooks | **Subjects → Topics → Sources** |
 | Study materials | Audio + notes | Cheatsheets, **FSRS flashcards**, quizzes, **timed graded exams**, audio, **infographics, mind maps**, slides |
 | Citations & deadlines | — | **Built-in reference manager (APA/MLA) + exam/assignment tracking** |
-| Export | — | **Anki `.apkg`**, PDF, portable SQLite, encrypted backups |
+| Export | — | **Anki `.apkg`**, PDF, portable SQLite |
 | Cost | Subscription | **Free & open source** (you pay only your own API usage) |
 
 ## Features
@@ -112,7 +112,6 @@ NotebookLM is great, but it's a web product: your sources live on someone else's
 
 ### Own your data
 - **Anki `.apkg` import _and_ export** for flashcard decks, **PDF export**, and a portable **SQLite dump**.
-- **Encrypted homelab backups** — snapshot → `age` encrypt → `rclone` upload.
 - Everything is local; AI is **bring-your-own-key**; web search is your **self-hosted SearXNG**.
 
 ### Built for power users
@@ -184,8 +183,8 @@ activity for the analytics dashboard) — your real library is never touched:
 Under the hood: `CORTEX_DATA_DIR` points the app at a separate folder and
 `CORTEX_DEMO=1` seeds that empty DB. Set those two env vars yourself to script it.
 
-> **Most tools ship inside the release builds.** `yt-dlp` (YouTube + music),
-> `age`, and `rclone` (encrypted backups) are bundled as sidecars by
+> **Most tools ship inside the release builds.** `yt-dlp` (YouTube + music)
+> is bundled as a sidecar by
 > [`scripts/fetch-sidecars.mjs`](scripts/fetch-sidecars.mjs) — no manual install.
 > The table below applies mainly to running from source or to the few heavier,
 > still-optional tools.
@@ -199,12 +198,11 @@ Under the hood: `CORTEX_DATA_DIR` points the app at a separate folder and
 | Slide previews (optional) | LibreOffice (`soffice`) | DOCX/PPTX **text ingests natively with no tools**; LibreOffice is only needed for the faithful rendered-PDF preview. On Windows/macOS you don't have to install it — the doc still ingests, just without slide thumbnails. |
 | PDF text | `pdftotext` (poppler) | faster & cleaner than OCR |
 | YouTube + music | [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (**bundled**) + [`mpv`](https://mpv.io/) for playback | yt-dlp ships with the app; mpv still system-installed |
-| Encrypted backups | [`age`](https://github.com/FiloSottile/age) + [`rclone`](https://rclone.org/) (**both bundled**) | configure in Settings → Backups |
 
 > **One-command homelab backend.** Don't want to set these up by hand? The
 > [`homelab/`](homelab/) folder has a `docker compose` stack that runs SearXNG,
-> a WhisperX transcription server (hour-plus lectures + speaker diarization), a live-sync
-> service (instant cross-device deltas over WebSocket), and (optionally) Ollama. Bring it up,
+> a WhisperX transcription server (hour-plus lectures + speaker diarization), document
+> ingest, and (optionally) Ollama. Bring it up,
 > expose it over a reverse proxy or VPN (Tailscale / Netbird), and point Cortex
 > at it in **Settings → Integrations**. See [homelab/README.md](homelab/README.md).
 
@@ -216,7 +214,6 @@ Open **Settings** in the app:
 2. **Per-task models.** Assign a provider/model to each task (chat, cheatsheet, flashcards, quiz, audio, embeddings) — e.g. a cheap flash model for cards, a stronger one for cheatsheets.
 3. **Profile.** Your name, level, and field personalize tone and examples.
 4. **Web search.** Enter your SearXNG base URL to unlock chat web mode + image fetching.
-5. **Backups.** Add an `age` recipient public key and an `rclone` remote to enable encrypted backups.
 
 > No keys? The app still runs end-to-end with a clearly-marked offline stub so you can explore the flow.
 
@@ -236,7 +233,7 @@ src-tauri/src/
   vector.rs                f32 BLOB vectors; sqlite-vec ranks, Rust cosine is the fallback
   ingest.rs                parse → chunk → embed → store pipeline
   repo.rs                  all SQLite access
-  anki.rs   backup.rs       .apkg export · encrypted backups
+  anki.rs                   .apkg export
   notes.rs                  notes
   calendar.rs  review.rs    deadlines/calendar · FSRS scheduling
   exam.rs  analytics.rs   timed exams + grading · study analytics
@@ -253,9 +250,9 @@ src-tauri/src/
 
 ## Roadmap
 
-**Shipped (v1.0):** the Subjects→Topics→Sources core, the ingestion pipeline, all study-material generators (cheatsheets, flashcards, quizzes, audio, infographics, mind maps, slides), citation-grounded chat with web/image mode, FSRS spaced repetition, Anki import/export, timed graded exams with remark, the Insights analytics dashboard (year focus heatmap, weak-topic ranking), global semantic search, auto lecture summaries, close-to-tray, a citation manager + deadlines with calendar sync, tags, sqlite-vec search, encrypted backups, live lecture transcription, drag-and-drop reordering, and a responsive layout that scales toward mobile.
+**Shipped (v1.0):** the Subjects→Topics→Sources core, the ingestion pipeline, all study-material generators (cheatsheets, flashcards, quizzes, audio, infographics, mind maps, slides), citation-grounded chat with web/image mode, FSRS spaced repetition, Anki import/export, timed graded exams with remark, the Insights analytics dashboard (year focus heatmap, weak-topic ranking), global semantic search, auto lecture summaries, close-to-tray, a citation manager + deadlines with calendar sync, tags, sqlite-vec search, live lecture transcription, drag-and-drop reordering, and a responsive layout that scales toward mobile.
 
-**Next:** accounts & sync (CRDT multi-device), a mobile build, and richer calendar/citation workflows.
+**Next:** a mobile build, and richer calendar/citation workflows.
 
 ## Contributing
 

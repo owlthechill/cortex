@@ -12,8 +12,6 @@ appends the rest.
 |---------|-----------|----------------------|
 | **SearXNG** | `<url>/searxng` | Diagrams/images in cheatsheets + web-enriched chat |
 | **WhisperX** (whisper-asr-webservice) | `<url>/whisper` | Long-form lecture transcription + speaker diarization |
-| **Sync** (WebDAV) | `<url>/sync` | Binary vault (source files/recordings) + snapshot fallback |
-| **Live sync** (syncd) | `<url>/syncd` | Instant cross-device sync — delta log + WebSocket push |
 | **Ingest** (Apache Tika) | `<url>/ingest` | Document → text for **mobile** (PDF/DOCX/PPTX/legacy + OCR of scanned pages) — a phone can't run poppler/libreoffice |
 | **Ollama** *(optional)* | `<url>/ollama` | Local LLM + embeddings, no API key |
 
@@ -24,25 +22,24 @@ internal to the compose network.
 
 ```bash
 cd homelab
-# The access token and sync password. .env is git-ignored; compose won't start without it.
-printf 'CORTEX_TOKEN=%s\nSYNC_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 24)" > .env
+# The access token. .env is git-ignored; compose won't start without it.
+printf 'CORTEX_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env
 # A SearXNG secret:
 sed -i "s/change-me-openssl-rand-hex-32/$(openssl rand -hex 32)/" searxng/settings.yml
 
-docker compose up -d                    # proxy + SearXNG + Whisper + Sync
+docker compose up -d                    # proxy + SearXNG + Whisper + Ingest
 docker compose --profile ollama up -d   # also bring up Ollama
 ```
 
 Then in Cortex → **Settings → Integrations**, paste `CORTEX_TOKEN` from `.env`
-as the **Access token** and `SYNC_PASSWORD` as the sync password (user
-`cortex`), enter the single **Homelab URL** and hit **Test**:
+as the **Access token**, enter the single **Homelab URL** and hit **Test**:
 
 ```
 http://<host>:8080
 ```
 
 `<host>` is `localhost` if you run Cortex on the same machine, otherwise the
-homelab box's LAN/VPN IP or hostname. That's it — search, transcription, sync, and
+homelab box's LAN/VPN IP or hostname. That's it — search, transcription and
 (if enabled) Ollama all work off that one URL. The per-service override fields are
 only for running a service somewhere else.
 
@@ -73,13 +70,15 @@ need to add TLS in front of it.
 
 ## Security — read this before using a public URL
 
-The compose file will not start without `CORTEX_TOKEN` and `SYNC_PASSWORD`
-in `homelab/.env`. Every service except `/sync` requires the access token, and
-Cortex sends it automatically on every request once it is pasted into
-**Cortex → Settings → Integrations → Homelab → Access token**. `/sync` and
-`/syncd` use the `cortex` / `SYNC_PASSWORD` login instead. Without these,
-anyone who can reach the port could use your Whisper/Ollama compute, hammer
-SearXNG, feed files to ingest and read the sync vault.
+The compose file will not start without `CORTEX_TOKEN` in `homelab/.env`. Every
+service requires the access token, and Cortex sends it automatically on every
+request once it is pasted into **Cortex → Settings → Integrations → Homelab →
+Access token**. Without it, anyone who can reach the port could use your
+Whisper/Ollama compute, hammer SearXNG and feed files to ingest.
+
+Upgrading from a version with sync: run `docker compose up -d --remove-orphans` to
+stop the old `cortex-sync` and `cortex-syncd` containers. Their `sync-data` and
+`syncd-data` volumes are left in place.
 
 On NixOS the token is optional: set `cortexTokenHash` in `cortex.nix` (see the
 comment there) before serving it beyond your LAN or tailnet. Also prefer HTTPS for the public URL —
@@ -111,17 +110,6 @@ never crosses the wire in clear.
   chat model like `llama3.1`.
 - **SearXNG JSON** is pre-enabled in `searxng/settings.yml` — without it Cortex
   gets a 403.
-- **`SYNC_PASSWORD`** in `.env` is shared by the `sync` (WebDAV) and `syncd`
-  (live sync) services, and is what you enter in Cortex → Settings → Live sync.
-- **Live sync (`syncd`)** is built from `homelab/syncd/` on first
-  `docker compose up` (a small Rust service; the first build takes a few
-  minutes, cached afterwards). Devices push tiny row-level deltas and receive
-  each other's changes over a WebSocket within ~a second — no manual resync; an
-  offline device replays from its last sequence number when it reconnects.
-  Verify: `curl -su cortex:<password> http://<host>:8080/syncd/seq` →
-  `{"seq":N,"snapshot_seq":M}`. The app falls back to WebDAV snapshot sync
-  automatically wherever `syncd` isn't reachable.
-
 ## Deploying on a homelab host (agent-ready checklist)
 
 Everything needed is this directory — copy it to the host and run it there:
@@ -130,9 +118,9 @@ Everything needed is this directory — copy it to the host and run it there:
 # on the homelab host (needs docker + the compose plugin)
 scp -r homelab/ <host>:~/cortex-homelab && ssh <host>
 cd ~/cortex-homelab
-printf 'CORTEX_TOKEN=%s\nSYNC_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 24)" > .env
+printf 'CORTEX_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env
 sed -i "s/change-me-openssl-rand-hex-32/$(openssl rand -hex 32)/" searxng/settings.yml
-docker compose up -d                    # proxy + SearXNG + Whisper + Sync
+docker compose up -d                    # proxy + SearXNG + Whisper + Ingest
 docker compose --profile ollama up -d   # …plus Ollama, if wanted
 ```
 
@@ -141,7 +129,6 @@ Verify the single URL routes to every service:
 ```bash
 curl -s 'http://<host>:8080/searxng/search?q=test&format=json' | head -c 200  # SearXNG (must NOT be 403)
 curl -s http://<host>:8080/whisper/openapi.json | head -c 200                  # WhisperX
-curl -su cortex:<password> -X PROPFIND http://<host>:8080/sync/                 # WebDAV sync
 curl -s http://<host>:8080/                                                    # liveness banner
 ```
 

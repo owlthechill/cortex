@@ -466,8 +466,6 @@ class AppStore {
   metaModal = $state<any | null>(null);
   /** Live per-source ingest/transcription progress (ingest:progress events). */
   ingestProgress = $state<Record<string, api.IngestProgress>>({});
-  /** Live sync connected (from sync_status.live / first applied event). */
-  syncLive = $state(false);
   toasts = $state<Toast[]>([]);
   // themed confirm/prompt dialog (replaces native window.confirm / window.prompt)
   dialog = $state<DialogSpec | null>(null);
@@ -518,11 +516,6 @@ class AppStore {
         title: "Lecture summary ready",
         body: "Key points + terms saved to Notes.",
       });
-    });
-    // Live sync applied peers' changes — refresh so they show up instantly.
-    void api.onSyncApplied(() => {
-      this.syncLive = true;
-      void this.refresh();
     });
     // Tapping an OS notification (lecture ready, deadline alert, reminder)
     // deep-links to the right place: subject for lectures, calendar day for
@@ -706,7 +699,6 @@ class AppStore {
     void this.revealWindow(); // ensure the window shows even if settings failed
     this.startReminderPolling();
     this.startAppTimeTracking();
-    void this.loadSyncStatus(); // learn whether homelab sync is on (drives the pill)
     // Auto-retry sources that failed to ingest last time (offline, model not set
     // up, transient errors). Fire-and-forget so it never blocks first render.
     void this.retryFailedSources();
@@ -898,92 +890,18 @@ class AppStore {
       this.activeSource =
         (await api.getSource(this.activeSource.id).catch(() => null)) ?? this.activeSource;
     }
-    this.scheduleSync(); // data changed → push to homelab (debounced)
-  }
-
-  // ---- live homelab sync (smart row-level merge + binary file sync) ----
-  // The native side merges the remote DB into the local one on launch (union by
-  // id, newest wins, tombstones for deletes) and syncs originals/recordings.
-  // "off" until we learn sync is enabled; then idle/syncing/synced/error.
-  syncState = $state<"off" | "idle" | "syncing" | "synced" | "error">("off");
-  syncLastAt = $state(0);
-  #syncTimer: ReturnType<typeof setTimeout> | null = null;
-
-  async loadSyncStatus() {
-    try {
-      const s = await api.syncStatus();
-      this.syncState = s.enabled && s.configured ? "idle" : "off";
-      this.syncLastAt = s.last_at;
-      this.syncLive = s.live;
-      // Sync runs in the BACKGROUND after the window is up — it must never block
-      // startup on homelab network I/O. Pull+merge the remote vault, refresh the
-      // UI if anything arrived, then push our union + binary files back.
-      if (this.syncState === "idle") void this.launchSync();
-    } catch {
-      this.syncState = "off";
-    }
-  }
-
-  /** Background launch sync: pull+merge, refresh on change, then push. */
-  async launchSync() {
-    this.syncState = "syncing";
-    try {
-      const merged = await api.syncPull();
-      if (merged) await this.refresh(); // surface rows that just arrived
-      this.syncLastAt = await api.syncPush();
-      this.syncState = "synced";
-    } catch (e) {
-      this.syncState = "error";
-      this.pushToast({ kind: "error", title: "Sync failed", body: String(e) });
-    }
-  }
-
-  /** Debounced push after a change — the "auto store" half of live sync. */
-  scheduleSync() {
-    if (this.syncState === "off") return;
-    if (this.#syncTimer) clearTimeout(this.#syncTimer);
-    this.#syncTimer = setTimeout(() => void this.syncNow(), 5000);
-  }
-
-  /** Push immediately (used by the debounce). Skips when auto-sync is off. */
-  async syncNow() {
-    if (this.syncState === "off") return;
-    if (this.#syncTimer) { clearTimeout(this.#syncTimer); this.#syncTimer = null; }
-    this.syncState = "syncing";
-    try {
-      this.syncLastAt = await api.syncPush();
-      this.syncState = "synced";
-    } catch (e) {
-      this.syncState = "error";
-      this.pushToast({ kind: "error", title: "Sync failed", body: String(e) });
-    }
-  }
-
-  /** Manual "Sync now" (Settings button) — pushes whenever a target is configured, even if
-   *  background auto-sync is off; surfaces any error instead of silently doing nothing. */
-  async syncManual() {
-    if (this.syncState === "syncing") return;
-    if (this.#syncTimer) { clearTimeout(this.#syncTimer); this.#syncTimer = null; }
-    this.syncState = "syncing";
-    try {
-      this.syncLastAt = await api.syncPush();
-      this.syncState = "synced";
-    } catch (e) {
-      this.syncState = "error";
-      this.pushToast({ kind: "error", title: "Sync failed", body: String(e) });
-    }
   }
 
   // ---- navigation actions ----
   openSubject(id: string) {
-    // Deep links (notifications, restored state, synced ids) can point at a
-    // subject that was deleted or hasn't synced to this device — navigating
+    // Deep links (notifications, restored state) can point at a
+    // subject that was deleted — navigating
     // anyway leaves a dead subject view. Say so and go Home instead.
     if (this.subjects.length > 0 && !this.subjects.some((s) => s.id === id)) {
       this.pushToast({
         kind: "warning",
         title: "Subject not found",
-        body: "It may have been deleted, or hasn't synced to this device yet.",
+        body: "It may have been deleted.",
       });
       this.view = "dashboard";
       return;

@@ -5,7 +5,6 @@ mod alerts;
 mod analytics;
 mod anki;
 mod asr;
-mod backup;
 mod calendar;
 mod commands;
 mod db;
@@ -15,7 +14,6 @@ mod error;
 mod exam;
 mod homelab;
 mod ingest;
-mod livesync;
 mod llm;
 mod models;
 mod mpv;
@@ -26,7 +24,6 @@ mod recorder;
 mod repo;
 mod review;
 mod secrets;
-mod sync;
 mod vector;
 mod youtube;
 
@@ -92,54 +89,29 @@ pub fn run() {
 
             app.manage(state);
 
-            // LIVE sync: a SQLite update hook flags every local write; the
-            // livesync push worker debounces them into tiny deltas for the
-            // homelab syncd service, and its WebSocket listener applies peers'
-            // deltas within a second. Idles harmlessly when unconfigured.
-            {
-                let state = app.state::<AppState>();
-                let c = state.db.lock().unwrap();
-                c.update_hook(Some(|_action, _db: &str, table: &str, _rowid: i64| {
-                    livesync::mark_dirty(table);
-                }));
-            }
-            livesync::start(&app.handle().clone());
-
-            // Background sync + homelab connect. The frontend (store.svelte.ts) only
-            // syncs while a window is open and dies when it closes; this dedicated OS
-            // thread keeps pulling/pushing and warming the homelab connection for as
-            // long as the PROCESS lives — so a closed-window device (close-to-tray on
-            // desktop) stays in sync without anyone reopening it. A plain thread (not
-            // the async runtime) keeps it independent of webview/UI state; each tick is
-            // panic-caught so a transient poisoned-lock/network error can't kill the loop.
+            // Off the setup() path: a filesystem scan, then the homelab connection is kept
+            // warm so hot paths get a reachable origin without probing inline.
             {
                 let handle = app.handle().clone();
                 let sources_dir = dir.join("sources");
                 std::thread::spawn(move || {
-                    // Re-point each source's stored_path against the current sources dir —
-                    // moved OFF the setup() critical path (it was a synchronous fs scan + N
-                    // DB writes before first paint). iOS rotates the app-container UUID on
-                    // every reinstall/update, invalidating absolute stored_paths (asset://
-                    // then 403s) when no sync has run since; idempotent + never bumps
-                    // updated_at, so deferring it a moment past first paint is safe.
+                    // iOS rotates the app-container UUID on every reinstall/update, which
+                    // invalidates absolute stored_paths (asset:// then 403s).
                     if let Some(state) = handle.try_state::<AppState>() {
                         if let Ok(c) = state.db.lock() {
-                            let _ = sync::repoint_source_files(&c, &sources_dir);
+                            let _ = repo::repoint_source_files(&c, &sources_dir);
                         }
                     }
                     // Resume transcriptions interrupted by a quit/crash: any audio
                     // source still `ingesting` goes back on the background queue.
                     asr::resume_pending(&handle);
-                    // Let the frontend's launch sync go first on a normal foreground start.
-                    std::thread::sleep(std::time::Duration::from_secs(30));
                     loop {
-                        let h = handle.clone();
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            sync::background_tick(&h);
-                        }));
-                        std::thread::sleep(std::time::Duration::from_secs(
-                            sync::BACKGROUND_INTERVAL_SECS,
-                        ));
+                        if let Some(state) = handle.try_state::<AppState>() {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                homelab::warm(state.inner());
+                            }));
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(300));
                     }
                 });
             }
@@ -331,8 +303,6 @@ pub fn run() {
             commands::export_database,
             commands::export_anki,
             commands::import_anki,
-            backup::backup_status,
-            backup::backup_now,
             commands::optimize_db,
             commands::generate_material,
             commands::synthesize_overview,
@@ -381,10 +351,6 @@ pub fn run() {
             commands::ping_url,
             commands::omarchy_theme,
             commands::fetch_page,
-            sync::sync_status,
-            sync::sync_test,
-            sync::sync_push,
-            sync::sync_pull,
             commands::set_subject_framework,
             commands::get_subject_framework,
             commands::get_subject_framework_text,

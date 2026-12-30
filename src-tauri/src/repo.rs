@@ -8,6 +8,7 @@ use crate::secrets;
 use crate::vector::{blob_to_f32s, cosine};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
+use std::path::Path;
 
 // ---- subjects ----------------------------------------------------------
 
@@ -2108,6 +2109,32 @@ pub fn mark_notified(conn: &Connection, id: &str) -> Result<()> {
         "UPDATE events SET notified=1, updated_at=?2 WHERE id=?1",
         params![id, now_ms()],
     )?;
+    Ok(())
+}
+
+/// Re-point each source's absolute, machine-specific `stored_path` to the local copy of
+/// its file (named `{id}.{ext}`), for when the data folder has moved. Deliberately does
+/// NOT touch `updated_at`: a path is local state, not a user edit.
+pub fn repoint_source_files(conn: &Connection, sources_dir: &Path) -> Result<()> {
+    let Ok(rd) = std::fs::read_dir(sources_dir) else {
+        return Ok(());
+    };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let fname = entry.file_name().to_string_lossy().to_string();
+        let Some((id, _ext)) = fname.rsplit_once('.') else {
+            continue;
+        };
+        if let Some(p) = path.to_str() {
+            let _ = conn.execute(
+                "UPDATE sources SET stored_path=?2 WHERE id=?1 AND stored_path IS NOT ?2",
+                rusqlite::params![id, p],
+            );
+        }
+    }
     Ok(())
 }
 

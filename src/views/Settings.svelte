@@ -419,14 +419,14 @@
     }).catch(() => {});
   }
 
-  // ---- homelab access token (auth for every service except /sync) ----
+  // ---- homelab access token (auth for every service) ----
   let hlToken = $state("");
   function saveHlToken() {
     api.setSetting("homelab_token", hlToken.trim()).catch(() => {});
   }
 
   // ---- unified homelab access ----
-  // One base URL fronts every service (search / whisper / ollama / sync) behind
+  // One base URL fronts every service (search / whisper / ollama) behind
   // a reverse proxy; Cortex appends each service's path. Tailscale/public bases
   // are the auto local→Tailscale→public fallbacks.
   let hlBase      = $state("");
@@ -447,14 +447,13 @@
       homelab_public_base: hlPublic.trim(),
     }).catch(() => {});
   }
-  // iOS WKWebView fires change/blur unreliably (and "Sync now" lives in another
-  // section), so the base could stay unpersisted → sync reports "target not set".
-  // Persist shortly after each keystroke so the URL is always in the DB by sync time.
+  // iOS WKWebView fires change/blur unreliably, so also persist shortly after each
+  // keystroke.
   function saveHomelabBasesSoon() {
     clearTimeout(hlSaveTimer);
     hlSaveTimer = setTimeout(saveHomelabBases, 400);
   }
-  // Per-service health grid (SearXNG / WhisperX / WebDAV / syncd / ingest / Ollama),
+  // Per-service health grid (SearXNG / WhisperX / ingest / Ollama),
   // probed through the SAME resolved URLs the app actually uses.
   let svcStatus = $state<api.HomelabServiceStatus[] | null>(null);
   let svcTesting = $state(false);
@@ -474,128 +473,12 @@
     try { svcStatus = await api.homelabStatus(); } catch { svcStatus = null; }
     svcTesting = false;
   }
-  // Whether the homelab's live-sync service answered on the last test (null = unknown).
-  const syncdOk = $derived(svcStatus?.find((s) => s.id === "syncd")?.ok ?? null);
-
-  // ---- live homelab sync (smart per-record merge + binary file sync) ----
-  // Three endpoint tiers tried in order (auto): local LAN → Tailscale → public.
-  let syncUrl   = $state(""); // local / LAN
-  let syncUrlTs = $state(""); // tailscale
-  let syncUrlPub = $state(""); // public
-  let syncMode  = $state<"auto" | "local" | "tailscale" | "public">("auto");
-  let syncUser  = $state("");
-  let syncPass  = $state("");
-  let syncOn    = $state(false);
-  let syncTestState = $state<null | "testing" | "ok" | "fail">(null);
-  // Per-endpoint reachability for the Test-all button.
-  let syncReach = $state<Record<string, boolean>>({});
-
-  const anySyncUrl = $derived(!!(syncUrl.trim() || syncUrlTs.trim() || syncUrlPub.trim()));
-  // On mobile the per-tier sync URL fields are hidden — live sync rides the single
-  // Homelab base URL (→ its /sync WebDAV). So the base alone must be enough to enable
-  // the toggle; gating only on anySyncUrl left mobile stuck on "live sync off".
-  const canSync = $derived(anySyncUrl || !!hlBase.trim() || !!hlTailscale.trim() || !!hlPublic.trim());
-
-  let syncSaveTimer: ReturnType<typeof setTimeout> | undefined;
-  function saveSync() {
-    clearTimeout(syncSaveTimer);
-    api.setSettings({
-      sync_url: syncUrl.trim(),
-      sync_url_tailscale: syncUrlTs.trim(),
-      sync_url_public: syncUrlPub.trim(),
-      sync_mode: syncMode,
-      sync_user: syncUser.trim(),
-      sync_pass: syncPass,
-      sync_enabled: syncOn ? "true" : "false",
-    }).then(() => app.loadSyncStatus()).catch(() => {});
-  }
-  // Same iOS blur/change unreliability as the homelab bases — persist creds as typed.
-  function saveSyncSoon() {
-    clearTimeout(syncSaveTimer);
-    syncSaveTimer = setTimeout(saveSync, 400);
-  }
-  function toggleSync() {
-    syncOn = !syncOn;
-    if (syncOn && !canSync) { syncOn = false; return; }
-    saveSync();
-  }
-  function setSyncMode(m: "auto" | "local" | "tailscale" | "public") {
-    syncMode = m;
-    saveSync();
-  }
-  async function testSync() {
-    if (!anySyncUrl) return;
-    syncTestState = "testing";
-    const reach: Record<string, boolean> = {};
-    const tiers: [string, string][] = [["local", syncUrl], ["tailscale", syncUrlTs], ["public", syncUrlPub]];
-    for (const [tier, url] of tiers) {
-      if (!url.trim()) continue;
-      try { reach[tier] = await api.syncTest(url.trim(), syncUser.trim(), syncPass); }
-      catch { reach[tier] = false; }
-    }
-    syncReach = reach;
-    try {
-      syncTestState = Object.values(reach).some(Boolean) ? "ok" : "fail";
-    } catch {
-      syncTestState = "fail";
-    }
-  }
-  function fmtSyncTime(ms: number): string {
-    return ms ? new Date(ms).toLocaleString() : "never";
-  }
-  function syncPill() {
-    // Live (WebSocket) trumps the periodic states — changes are propagating
-    // across devices within about a second.
-    if (app.syncLive && app.syncState !== "off" && app.syncState !== "error") {
-      return { cls: "ready", label: "Live" };
-    }
-    switch (app.syncState) {
-      case "syncing": return { cls: "draft", label: "Syncing…" };
-      case "synced":  return { cls: "ready", label: "Synced" };
-      case "error":   return { cls: "error", label: "Sync error" };
-      case "idle":    return { cls: "ready", label: "On" };
-      default:        return { cls: "pending", label: "Off" };
-    }
-  }
-
   // Diagrams/images from the homelab SearXNG. Mirrors app.webImagesEnabled and
   // persists an explicit choice so it survives the "default-on-when-connected".
   function setWebImages(on: boolean) {
     webImages = on;
     app.webImagesEnabled = on;
     api.setSetting("web_images_enabled", on ? "true" : "false").catch(() => {});
-  }
-
-  // ---- encrypted backups (age + rclone) ----
-  let ageRecipient = $state("");
-  let rcloneRemote = $state("");
-  let backupInfo   = $state<api.BackupStatus | null>(null);
-  let backingUp    = $state(false);
-  async function refreshBackupStatus() {
-    try { backupInfo = await api.backupStatus(); } catch { /* non-fatal */ }
-  }
-  function saveBackupConfig() {
-    api.setSettings({
-      backup_age_recipient: ageRecipient.trim(),
-      backup_rclone_remote: rcloneRemote.trim(),
-    }).then(refreshBackupStatus).catch(() => {});
-  }
-  async function runBackup() {
-    if (backingUp) return;
-    backingUp = true;
-    try {
-      const dest = await api.backupNow();
-      app.pushToast({ kind: "success", title: "Backup uploaded", body: dest });
-      await refreshBackupStatus();
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Backup failed", body: String(e) });
-    } finally {
-      backingUp = false;
-    }
-  }
-  function fmtBackupTime(ms: number | null): string {
-    if (!ms) return "never";
-    return new Date(ms).toLocaleString();
   }
 
   // Last transport error from a failed reachability test, so the homelab card can
@@ -883,21 +766,9 @@
       if (s.whisper_cloud_model) whisperCloudModel = s.whisper_cloud_model;
       if (s.whisper_api_key)     whisperApiKey = s.whisper_api_key;
       if (s.homelab_token)       hlToken = s.homelab_token;
-      // Live sync
       if (s.homelab_base)           hlBase = s.homelab_base;
       if (s.homelab_tailscale_base) hlTailscale = s.homelab_tailscale_base;
       if (s.homelab_public_base)    hlPublic = s.homelab_public_base;
-      if (s.sync_url)   syncUrl  = s.sync_url;
-      if (s.sync_url_tailscale) syncUrlTs = s.sync_url_tailscale;
-      if (s.sync_url_public)    syncUrlPub = s.sync_url_public;
-      if (s.sync_mode === "auto" || s.sync_mode === "local" || s.sync_mode === "tailscale" || s.sync_mode === "public") syncMode = s.sync_mode;
-      if (s.sync_user)  syncUser = s.sync_user;
-      if (s.sync_pass)  syncPass = s.sync_pass;
-      syncOn = s.sync_enabled === "true";
-      // Encrypted backups
-      if (s.backup_age_recipient) ageRecipient = s.backup_age_recipient;
-      if (s.backup_rclone_remote) rcloneRemote = s.backup_rclone_remote;
-      refreshBackupStatus();
 
       // Appearance
       if (s.reading_font)   readFont      = s.reading_font;
@@ -1343,11 +1214,11 @@ Notes: {about}</pre>
           <h1 class="set-title">Bring your own keys</h1>
           <p class="set-sub">
             {#if keysInKeychain === true}
-              Stored in the OS keychain, never synced. Nothing routes through Cortex servers.
+              Stored in the OS keychain. Nothing routes through Cortex servers.
             {:else if keysInKeychain === false}
-              No system keychain was found, so keys are stored in the app database. They are never synced, and nothing routes through Cortex servers.
+              No system keychain was found, so keys are stored in the app database. Nothing routes through Cortex servers.
             {:else}
-              Never synced. Nothing routes through Cortex servers.
+              Nothing routes through Cortex servers.
             {/if}
           </p>
         </header>
@@ -1746,7 +1617,7 @@ Notes: {about}</pre>
       <div class="set-pane">
         <header class="set-head">
           <div class="eyebrow">Integrations</div>
-          <h1 class="set-title">Transcription, search & sync — your way</h1>
+          <h1 class="set-title">Transcription & search — your way</h1>
           <p class="set-sub">Everything works out of the box on this computer. Add a cloud API key for heavier lifting, or point Cortex at your own homelab (the <span class="mono">homelab/</span> docker compose) — nothing here is required.</p>
         </header>
 
@@ -1875,7 +1746,7 @@ Notes: {about}</pre>
           <div class="set-group-h svc-h">
             <div>
               <h3 class="set-group-t">Homelab URL</h3>
-              <p class="set-group-d">One address for everything. Run the <span class="mono">homelab/</span> docker compose and point Cortex here — search, lecture transcription, instant sync, mobile ingest and local models are all reached off this single URL (Cortex adds <span class="mono">/searxng</span>, <span class="mono">/whisper</span>, <span class="mono">/sync</span>, <span class="mono">/syncd</span>, <span class="mono">/ingest</span>, <span class="mono">/ollama</span> for you). Add a Tailscale and/or public address and Cortex auto-picks the first reachable: <strong>local → Tailscale → public</strong>.</p>
+              <p class="set-group-d">One address for everything. Run the <span class="mono">homelab/</span> docker compose and point Cortex here — search, lecture transcription, mobile ingest and local models are all reached off this single URL (Cortex adds <span class="mono">/searxng</span>, <span class="mono">/whisper</span>, <span class="mono">/ingest</span>, <span class="mono">/ollama</span> for you). Add a Tailscale and/or public address and Cortex auto-picks the first reachable: <strong>local → Tailscale → public</strong>.</p>
             </div>
             {#if hlBase.trim()}
               {@const p = connPill(hlState === "idle" ? null : hlState, true)}
@@ -1900,7 +1771,7 @@ Notes: {about}</pre>
             <div class="set-row stacked">
               <div class="set-row-t">Access token <span class="faint">optional — required for a public URL</span></div>
               <input class="input mono" type="password" bind:value={hlToken} onchange={saveHlToken} onblur={saveHlToken} placeholder="the CORTEX_TOKEN your proxy was started with" />
-              <div class="set-row-d">Locks every homelab service behind a shared secret. Start the proxy with <span class="mono">CORTEX_TOKEN=… docker compose up -d</span> and paste the same value here — Cortex sends it automatically on every request (sync keeps its own WebDAV credentials).</div>
+              <div class="set-row-d">Locks every homelab service behind a shared secret. Start the proxy with <span class="mono">CORTEX_TOKEN=… docker compose up -d</span> and paste the same value here — Cortex sends it automatically on every request.</div>
               {#if hlPublic.trim() && !hlToken.trim()}
                 <div class="set-row-d" style="color:var(--warn)">Your homelab has a public URL but no access token — anyone on the internet can use your Whisper/Ollama/SearXNG. Set <span class="mono">CORTEX_TOKEN</span> on the proxy and paste it here.</div>
               {/if}
@@ -1936,7 +1807,7 @@ Notes: {about}</pre>
           </div>
         </section>
 
-        <!-- Local CLI dependencies (pdftotext/libreoffice/age/…) never exist on a phone. -->
+        <!-- Local CLI dependencies (pdftotext/libreoffice/…) never exist on a phone. -->
         {#if !isMobile}
         <section class="set-group">
           <div class="set-group-h svc-h">
@@ -1991,94 +1862,6 @@ Notes: {about}</pre>
             {@render diagramsToggle()}
           </div>
         </section>
-        <section class="set-group">
-          <div class="set-group-h svc-h">
-            <div>
-              <h3 class="set-group-t">Live sync</h3>
-              <p class="set-group-d">Instant cross-device sync. Every change streams to your other devices as a tiny per-record delta over a WebSocket (the homelab's <span class="mono">/syncd</span> service) and shows up within about a second — newest edit wins, and nothing is deleted unless you actually deleted it. Source files and a full snapshot ride the <span class="mono">/sync</span> WebDAV vault, which also serves as the automatic fallback when <span class="mono">/syncd</span> isn't reachable.</p>
-            </div>
-            <span class="status-pill status-pill--{syncPill().cls}"><span class="dot"></span>{syncPill().label}</span>
-          </div>
-          <div class="set-card">
-            <div class="set-row">
-              <div class="set-row-l">
-                <div class="set-row-t">Enable live sync</div>
-                <div class="set-row-d">Merges the remote vault in on launch (in the background — never blocks startup), then pushes your changes (debounced).</div>
-              </div>
-              <div class="set-row-r">
-                <button type="button" class={"st-toggle" + (syncOn ? " on" : "")} onclick={toggleSync} disabled={!canSync} role="switch" aria-checked={syncOn} aria-label="live sync"><span class="st-knob"></span></button>
-              </div>
-            </div>
-
-            <div class="set-row stacked">
-              <div class="set-row-d">Rides the <strong>Homelab URL</strong> above (its <span class="mono">/syncd</span> + <span class="mono">/sync</span> services), with the same local → Tailscale → public reachability. One username/password below covers both — it's the pair set in <span class="mono">docker-compose.yml</span> for the <span class="mono">sync</span> and <span class="mono">syncd</span> services.</div>
-              {#if syncOn}
-                {#if app.syncLive}
-                  <div class="set-row-d" style="color:var(--ok)">Live — connected to <span class="mono">/syncd</span>; changes propagate across devices in about a second.</div>
-                {:else if syncdOk === false}
-                  <div class="set-row-d" style="color:var(--warn)">Running in snapshot mode: the homelab's live-sync service didn't answer (see the service check above). Update the homelab — <span class="mono">git pull && docker compose up -d --build</span> — to get instant sync; until then changes still sync via WebDAV snapshots.</div>
-                {:else if app.syncState === "error"}
-                  <div class="set-row-d" style="color:var(--warn)">Sync is failing — hit <strong>Test homelab</strong> above; the service check will name what's broken (URL, credentials, or a service that isn't running).</div>
-                {:else}
-                  <div class="set-row-d faint">Not live right now — snapshot sync still runs in the background. <strong>Test homelab</strong> above checks whether your homelab has the <span class="mono">/syncd</span> live-sync service.</div>
-                {/if}
-              {/if}
-            </div>
-            <div class="set-row stacked">
-              <div class="set-row-t">Username <span class="faint">optional</span></div>
-              <input class="input mono" bind:value={syncUser} oninput={saveSyncSoon} onchange={saveSync} onblur={saveSync} placeholder="cortex" />
-            </div>
-            <div class="set-row stacked">
-              <div class="set-row-t">Password <span class="faint">optional</span></div>
-              <div class="row-inline">
-                <input class="input mono" type="password" bind:value={syncPass} oninput={saveSyncSoon} onchange={saveSync} onblur={saveSync} placeholder="••••••••" />
-                <button class="btn btn--primary" disabled={app.syncState === "syncing" || !canSync} onclick={() => app.syncManual()}>
-                  <Icon name="upload" size={12} /> {app.syncState === "syncing" ? "Syncing…" : "Sync now"}
-                </button>
-              </div>
-              <div class="set-row-d">Last snapshot sync: <span class="mono">{fmtSyncTime(app.syncLastAt)}</span> (live deltas don't update this — it's the periodic full-vault pass). Files live under <span class="mono">files/</span> on the target; the DB merges by record.</div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Encrypted backups use the age + rclone sidecars — desktop-only. -->
-        {#if !isMobile}
-        <section class="set-group">
-          <div class="set-group-h svc-h">
-            <div>
-              <h3 class="set-group-t">Encrypted backups</h3>
-              <p class="set-group-d">Snapshot the database, encrypt it with <span class="mono">age</span>, and upload with <span class="mono">rclone</span>. Nothing leaves the machine unencrypted.</p>
-            </div>
-            {#if backupInfo}
-              <div class="svc-tools">
-                <span class="badge {backupInfo.age_found ? 'badge--ok' : 'badge--err'}"><span class="dot"></span>age</span>
-                <span class="badge {backupInfo.rclone_found ? 'badge--ok' : 'badge--err'}"><span class="dot"></span>rclone</span>
-              </div>
-            {/if}
-          </div>
-          <div class="set-card">
-            <div class="set-row stacked">
-              <div class="set-row-t">age recipient (public key)</div>
-              <input class="input mono" bind:value={ageRecipient} onchange={saveBackupConfig} onblur={saveBackupConfig} placeholder="age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p" />
-              <div class="set-row-d">From <span class="mono">age-keygen</span>. Only this key's holder can decrypt the backups.</div>
-            </div>
-            <div class="set-row stacked">
-              <div class="set-row-t">rclone remote</div>
-              <div class="row-inline">
-                <input class="input mono" bind:value={rcloneRemote} onchange={saveBackupConfig} onblur={saveBackupConfig} placeholder="homelab:cortex-backups" />
-                <button class="btn btn--primary" disabled={backingUp} onclick={runBackup}>
-                  <Icon name={backingUp ? "refresh" : "upload"} size={12} /> {backingUp ? "Backing up…" : "Back up now"}
-                </button>
-              </div>
-              <div class="set-row-d">
-                An rclone remote + path, e.g. <span class="mono">homelab:cortex-backups</span> (configure with <span class="mono">rclone config</span>).
-                Last backup: <span class="mono">{fmtBackupTime(backupInfo?.last_at ?? null)}</span>{#if backupInfo?.last_dest} → <span class="mono">{backupInfo.last_dest}</span>{/if}
-              </div>
-            </div>
-          </div>
-        </section>
-        {/if}
-
       </div>
 
     <!-- ===== AUDIO ===== -->

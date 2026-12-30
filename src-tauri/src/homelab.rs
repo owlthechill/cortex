@@ -55,7 +55,7 @@ fn reachable(origin: &str) -> bool {
 /// Responding") whenever the cache was cold and a base was unreachable (~60s timeout).
 /// So this NEVER does network I/O on the caller's thread: it returns the cached origin
 /// if known (even slightly stale) or the primary otherwise, and refreshes the cache from
-/// a BACKGROUND probe. The sync loop's `warm` pre-populates the cache, so steady-state
+/// a BACKGROUND probe. The background `warm` loop pre-populates the cache, so steady-state
 /// callers get the reachable origin directly; the worst case is one request against the
 /// primary before the background probe lands.
 pub fn resolve(primary: &str, ts: Option<&str>, pubb: Option<&str>) -> String {
@@ -134,7 +134,7 @@ fn probe(primary: &str, ts: Option<&str>, pubb: Option<&str>) -> String {
 }
 
 /// Proactively resolve every homelab service so the reachable origin is cached
-/// (TTL) before the user needs it — called from the background sync loop so first
+/// (TTL) before the user needs it — called from the background loop so first
 /// foreground use (chat, transcription, search, sync) doesn't pay a cold network
 /// probe. Best-effort: a service that isn't configured or isn't reachable just falls
 /// back to its primary, exactly as on-demand resolution would. Under the unified
@@ -155,7 +155,7 @@ pub fn warm(state: &crate::db::AppState) {
         let ts = repo::get_setting(&c, "homelab_tailscale_base").ok().flatten();
         let pubb = repo::get_setting(&c, "homelab_public_base").ok().flatten();
         let mut primaries: Vec<String> = Vec::new();
-        for key in ["sync_url", "ollama_url", "whisper_url", "searxng_url", "ingest_url"] {
+        for key in ["ollama_url", "whisper_url", "searxng_url", "ingest_url"] {
             if let Some(p) = warm_primary(&c, key) {
                 if !primaries.contains(&p) {
                     primaries.push(p);
@@ -164,7 +164,7 @@ pub fn warm(state: &crate::db::AppState) {
         }
         (ts, pubb, primaries)
     }; // <-- DB lock released here, before any network probe
-    // We're on the background sync thread, so a blocking probe is fine here — it
+    // We're on the background thread, so a blocking probe is fine here — it
     // populates the cache directly, so hot-path resolve() returns the reachable origin
     // without ever probing inline.
     for primary in primaries {
@@ -211,8 +211,6 @@ fn service_path(key: &str) -> Option<&'static str> {
         "whisper_url" => Some("/whisper"),
         "ollama_url" => Some("/ollama"),
         "ingest_url" => Some("/ingest"),
-        "sync_url" => Some("/sync"),
-        "syncd_url" => Some("/syncd"),
         _ => None,
     }
 }
@@ -258,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn homelab_token_rides_derived_urls_but_never_sync_or_overrides() {
+    fn homelab_token_rides_derived_urls_but_never_overrides() {
         let st = AppState::in_memory().unwrap();
         let c = st.db.lock().unwrap();
         repo::set_setting(&c, "homelab_base", "http://10.0.0.5:8080").unwrap();
@@ -268,11 +266,6 @@ mod tests {
         assert_eq!(
             super::resolved_setting(&c, "whisper_url").as_deref(),
             Some("http://cortex:sekrit@10.0.0.5:8080/whisper")
-        );
-        // /sync has its own WebDAV credentials — never the homelab token.
-        assert_eq!(
-            super::resolved_setting(&c, "sync_url").as_deref(),
-            Some("http://10.0.0.5:8080/sync")
         );
         // Explicit per-service overrides may point off-homelab — no token.
         repo::set_setting(&c, "ollama_url", "http://192.168.1.9:11434").unwrap();
@@ -320,7 +313,7 @@ pub fn resolved_setting(conn: &Connection, key: &str) -> Option<String> {
             });
         if let Some(base) = base {
             let resolved = resolve(base.trim().trim_end_matches('/'), ts.as_deref(), pubb.as_deref());
-            return Some(inject_token(conn, key, format!("{resolved}{path}")));
+            return Some(inject_token(conn, format!("{resolved}{path}")));
         }
     }
     None
@@ -333,18 +326,9 @@ pub fn resolved_setting(conn: &Connection, key: &str) -> Option<String> {
 /// The Caddy proxy enforces the matching `basic_auth` when CORTEX_TOKEN is set
 /// (see homelab/Caddyfile), which is what makes a PUBLIC homelab URL safe.
 ///
-/// Deliberately NOT applied to:
-///  • `sync_url` — the WebDAV target has its own username/password (two Basic
-///    credentials can't coexist), so the proxy exempts /sync from token auth;
-///  • explicit per-service override URLs — those may point at non-homelab hosts
-///    (e.g. a cloud endpoint) that must never see the homelab token.
-fn inject_token(conn: &Connection, key: &str, url: String) -> String {
-    // Both sync services authenticate with their OWN Basic credentials
-    // (sync_user/sync_pass) — two Basic headers can't coexist, so the homelab
-    // token never rides these URLs; the proxy exempts them from token auth.
-    if key == "sync_url" || key == "syncd_url" {
-        return url;
-    }
+/// Deliberately NOT applied to explicit per-service override URLs: those may point at
+/// non-homelab hosts (e.g. a cloud endpoint) that must never see the homelab token.
+fn inject_token(conn: &Connection, url: String) -> String {
     let Some(token) = repo::get_setting(conn, "homelab_token")
         .ok()
         .flatten()
@@ -368,8 +352,7 @@ fn inject_token(conn: &Connection, key: &str, url: String) -> String {
 // ---- per-service health check (Settings → Integrations "Test homelab") -------
 
 /// One row of the Integrations status grid: a homelab service, whether it
-/// answered, and a human-readable outcome ("WhisperX lecture server", "wrong
-/// live-sync password", "not on this homelab yet — update it", …).
+/// answered, and a human-readable outcome ("WhisperX lecture server", "not on this homelab yet — update it", …).
 #[derive(serde::Serialize)]
 pub struct ServiceStatus {
     pub id: String,
@@ -388,20 +371,16 @@ pub async fn homelab_status(app: tauri::AppHandle) -> crate::error::Result<Vec<S
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<crate::db::AppState>();
-        // Short lock: resolve each service URL + read sync creds, then release.
+        // Short lock: resolve each service URL, then release.
         // (resolved_setting probes the network on cache miss, but the Test button
         // is explicit user action and warm() usually has the cache hot.)
-        let (urls, sync_user, sync_pass) = {
+        let urls = {
             let c = state.db.lock().unwrap();
             let mut urls: HashMap<&'static str, Option<String>> = HashMap::new();
-            for key in ["searxng_url", "whisper_url", "sync_url", "syncd_url", "ingest_url", "ollama_url"] {
+            for key in ["searxng_url", "whisper_url", "ingest_url", "ollama_url"] {
                 urls.insert(key, resolved_setting(&c, key));
             }
-            (
-                urls,
-                repo::get_setting(&c, "sync_user").ok().flatten().unwrap_or_default(),
-                repo::get_setting(&c, "sync_pass").ok().flatten().unwrap_or_default(),
-            )
+            urls
         };
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(6))
@@ -409,13 +388,6 @@ pub async fn homelab_status(app: tauri::AppHandle) -> crate::error::Result<Vec<S
             .map_err(|e| crate::error::Error::Other(format!("http client: {e}")))?;
 
         let get = |url: &str| client.get(url).send();
-        let auth_get = |url: &str| {
-            let mut rq = client.get(url);
-            if !sync_user.is_empty() || !sync_pass.is_empty() {
-                rq = rq.basic_auth(&sync_user, Some(&sync_pass));
-            }
-            rq.send()
-        };
         let u = |k: &str| urls.get(k).cloned().flatten();
         let base = |url: &str| url.trim_end_matches('/').to_string();
         let mut out: Vec<ServiceStatus> = Vec::new();
@@ -456,46 +428,6 @@ pub async fn homelab_status(app: tauri::AppHandle) -> crate::error::Result<Vec<S
                     },
                 };
                 push("whisper", "Whisper · lecture transcription", true, ok, detail);
-            }
-        }
-
-        // WebDAV vault (/sync) — files + snapshot fallback; own Basic credentials.
-        match u("sync_url") {
-            None => push("sync", "File vault · WebDAV (/sync)", false, false, unconfigured.clone()),
-            Some(url) => {
-                let (ok, detail) = match auth_get(&base(&url)) {
-                    Ok(r) if r.status().is_success() || r.status().as_u16() == 404 || r.status().as_u16() == 405 =>
-                        (true, "reachable, credentials accepted".into()),
-                    Ok(r) if matches!(r.status().as_u16(), 401 | 403) =>
-                        (false, "reachable, but the sync username/password was rejected".into()),
-                    Ok(r) => (false, format!("HTTP {}", r.status().as_u16())),
-                    Err(_) => (false, "unreachable".into()),
-                };
-                push("sync", "File vault · WebDAV (/sync)", true, ok, detail);
-            }
-        }
-
-        // Live sync (/syncd) — the instant delta+WebSocket engine.
-        match u("syncd_url") {
-            None => push("syncd", "Live sync · instant deltas (/syncd)", false, false, unconfigured.clone()),
-            Some(url) => {
-                let (ok, detail) = match auth_get(&format!("{}/seq", base(&url))) {
-                    Ok(r) if r.status().is_success() => {
-                        let seq = r.json::<serde_json::Value>().ok()
-                            .and_then(|v| v.get("seq").and_then(|s| s.as_i64()));
-                        (true, match seq {
-                            Some(n) => format!("live sync ready (at change #{n})"),
-                            None => "live sync ready".into(),
-                        })
-                    }
-                    Ok(r) if matches!(r.status().as_u16(), 401 | 403) =>
-                        (false, "reachable, but the sync username/password was rejected".into()),
-                    Ok(r) if r.status().as_u16() == 404 =>
-                        (false, "not on this homelab yet — update it: git pull && docker compose up -d --build".into()),
-                    Ok(r) => (false, format!("HTTP {}", r.status().as_u16())),
-                    Err(_) => (false, "unreachable — the app falls back to WebDAV snapshot sync".into()),
-                };
-                push("syncd", "Live sync · instant deltas (/syncd)", true, ok, detail);
             }
         }
 

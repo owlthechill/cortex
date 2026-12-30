@@ -210,7 +210,6 @@
     try {
       await api.restoreCheatsheetVersion(meta.id);
       app.cheatsheetReloadNonce++; // the Cheatsheet view reloads the live sheet
-      app.scheduleSync(); // restored content is a change → push to homelab
       app.pushToast({
         kind: "success",
         title: "Version restored",
@@ -225,19 +224,6 @@
     }
   }
 
-  // ── FOOTER: homelab sync awareness ───────────────────────────
-  const syncLabel = $derived.by(() => {
-    if (app.syncState === "off") return "sync off";
-    if (app.syncState === "syncing") return "syncing…";
-    if (app.syncState === "error") return "sync error";
-    if (app.syncLastAt > 0) {
-      const mins = Math.max(0, Math.round((Date.now() - app.syncLastAt) / 60000));
-      const ago = mins < 1 ? "just now" : mins < 60 ? `${mins}m ago` : `${Math.round(mins / 60)}h ago`;
-      return `synced · ${ago}`;
-    }
-    return "synced";
-  });
-  const syncConfigured = $derived(app.syncState !== "off");
 </script>
 
 {#if app.diffOpen}
@@ -501,15 +487,6 @@
 
       <!-- Footer -->
       <footer class="diff-foot">
-        <div class="diff-foot-sync mono faint" title="Homelab sync">
-          <span class="dot" class:dot--on={syncConfigured && app.syncState !== 'error'}></span>
-          {syncLabel}
-          {#if syncConfigured}
-            <button class="diff-linkbtn" onclick={() => app.syncNow()} disabled={app.syncState === 'syncing'}>
-              Sync now
-            </button>
-          {/if}
-        </div>
         <div class="grow"></div>
         {#if tab === "draft" && hasSheet && remaining.length}
           <button class="btn btn--sm btn--ghost" onclick={close}>Later</button>
@@ -534,7 +511,7 @@
     background: color-mix(in oklab, var(--accent) 24%, transparent);
     color: var(--fg-bright);
   }
-  /* Inline text-link buttons (back, sync now, jump to history). */
+  /* Inline text-link buttons (back, jump to history). */
   .diff-linkbtn {
     background: none;
     border: none;
@@ -572,12 +549,4 @@
   .diff-hist-item { display: flex; flex-direction: column; gap: 2px; }
   .diff-hist-item dt { font-weight: 600; color: var(--fg-bright); }
   .diff-hist-item dd { margin: 0; white-space: pre-wrap; }
-
-  /* Footer sync indicator dot. */
-  .diff-foot-sync { display: inline-flex; align-items: center; gap: 7px; }
-  .diff-foot-sync .dot {
-    width: 7px; height: 7px; border-radius: 50%;
-    background: var(--fg3);
-  }
-  .diff-foot-sync .dot--on { background: var(--ok); }
 </style>

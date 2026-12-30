@@ -191,22 +191,6 @@ export const reingestSource = (id: string) => invoke<IngestResult>("reingest_sou
 /** Sources that failed to ingest (error / draft-with-error), across all subjects. */
 export const listFailedSources = () => invoke<Source[]>("list_failed_sources");
 
-// ---- live homelab sync (smart row-level merge + binary file sync) ----
-export interface SyncStatus {
-  enabled: boolean;
-  configured: boolean;
-  last_at: number; // epoch-ms, 0 = never
-  /** Live-sync WebSocket connected — changes propagate within ~a second. */
-  live: boolean;
-}
-export const syncStatus = () => invoke<SyncStatus>("sync_status");
-export const syncTest = (url: string, user: string, pass: string) =>
-  invoke<boolean>("sync_test", { url, user, pass });
-/** Push the local DB (union snapshot) + binary files to the homelab; returns the push timestamp (ms). */
-export const syncPush = () => invoke<number>("sync_push");
-/** Pull + merge the remote vault into the local DB; returns true if a newer remote was merged. */
-export const syncPull = () => invoke<boolean>("sync_pull");
-
 // ---- calendar event → subject matching (no AI) ----
 export const setSubjectAliases = (subjectId: string, aliases: string) =>
   invoke<number>("set_subject_aliases", { subjectId, aliases });
@@ -308,18 +292,6 @@ export interface AnkiImportResult {
  *  per deck). HTML-stripped, deduped vs existing decks in the subject. */
 export const importAnki = (subjectId: string, path: string, topicId?: string) =>
   invoke<AnkiImportResult>("import_anki", { subjectId, topicId, path });
-// ---- encrypted homelab backups (age + rclone) ----
-export interface BackupStatus {
-  age_found: boolean;
-  rclone_found: boolean;
-  recipient_set: boolean;
-  remote_set: boolean;
-  last_at: number | null;
-  last_dest: string | null;
-}
-export const backupStatus = () => invoke<BackupStatus>("backup_status");
-/** Snapshot → age-encrypt → rclone-upload; returns the remote destination path. */
-export const backupNow = () => invoke<string>("backup_now");
 /** Reclaim disk space (WAL checkpoint + VACUUM). */
 export const optimizeDb = () => invoke<void>("optimize_db", {});
 export const generateMaterial = (
@@ -892,10 +864,6 @@ export const onTrayGoDashboard = (cb: () => void): Promise<UnlistenFn> =>
 /** Fired when a background job creates a note (e.g. auto lecture summary). */
 export const onNoteCreated = (cb: () => void): Promise<UnlistenFn> =>
   listen("note:created", () => cb());
-/** Fired after live sync merges peers' changes into the local DB. */
-export const onSyncApplied = (cb: () => void): Promise<UnlistenFn> =>
-  listen("sync:applied", () => cb());
-
 // ---- homelab per-service status (Settings → Integrations) ----
 export interface HomelabServiceStatus {
   id: string;

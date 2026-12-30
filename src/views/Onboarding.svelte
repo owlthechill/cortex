@@ -113,7 +113,7 @@
           />
           <div class="onb-row">
             <Icon name="diamond" size={11} color="var(--fg-faint)" />
-            <span class="mono faint">Stored in keychain · never synced</span>
+            <span class="mono faint">Stored in keychain</span>
           </div>
           <div class="onb-actions">
             <button class="btn btn--ghost" onclick={next}>I'll add it later</button>
@@ -159,7 +159,7 @@
           <div class="eyebrow">Optional</div>
           <h1 class="read onb-h">Got a homelab?</h1>
           <p class="onb-p read">
-            Offload heavy jobs — Whisper transcription, large-model synthesis, backups — to a
+            Offload heavy jobs — Whisper transcription, large-model synthesis — to a
             machine on your network. Cortex stays fully local without it; this just makes big
             jobs faster.
           </p>
