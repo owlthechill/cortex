@@ -55,6 +55,86 @@ faithfully as you can and mark genuinely unreadable words as [illegible]. \
 Preserve headings, lists, tables (as Markdown tables), and math. Do not summarise, \
 translate, or add commentary — output ONLY the transcribed text as Markdown.";
 
+/// Claude Code (`claude -p`), signed in with the user's own plan: no API key.
+/// Source text is untrusted, so every tool, MCP server, hook and skill is off.
+pub struct ClaudeCodeLlm {
+    pub model: String,
+    /// None when `claude` is not installed; reported on use, so that a task set to
+    /// Claude Code never moves to another provider without saying so.
+    pub program: Option<String>,
+    pub timeout: std::time::Duration,
+}
+
+impl ClaudeCodeLlm {
+    fn run(&self, dir: &std::path::Path, system: &str, user: &str) -> Result<String> {
+        use std::fs::File;
+        let program = self.program.as_deref().ok_or_else(|| {
+            Error::Other("Claude Code is not installed: the `claude` command was not found.".into())
+        })?;
+        // Files, not pipes: nothing can fill up and block, and the prompts stay off
+        // the command line, where other programs could read them.
+        std::fs::write(dir.join("system"), system)?;
+        std::fs::write(dir.join("user"), user)?;
+        let mut child = std::process::Command::new(program)
+            .args(["-p", "--safe-mode", "--tools", "", "--strict-mcp-config"])
+            .args(["--disallowedTools", "mcp__*", "--disable-slash-commands"])
+            .args(["--no-session-persistence", "--output-format", "json"])
+            .args(["--system-prompt-file", "system", "--model", &self.model])
+            // With a key in the environment, `claude -p` bills the key, not the plan.
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN")
+            .env_remove("CLAUDECODE")
+            .current_dir(dir)
+            .stdin(File::open(dir.join("user"))?)
+            .stdout(File::create(dir.join("out"))?)
+            .stderr(File::create(dir.join("err"))?)
+            .spawn()
+            .map_err(|e| Error::Other(format!("Claude Code could not start: {e}")))?;
+        let deadline = std::time::Instant::now() + self.timeout;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::Other("Claude Code took too long.".into()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let out = std::fs::read_to_string(dir.join("out")).unwrap_or_default();
+        let answer: serde_json::Value = serde_json::from_str(&out).unwrap_or_default();
+        let text = answer["result"].as_str().unwrap_or("").trim();
+        if status.success() && answer["is_error"] == false && !text.is_empty() {
+            return Ok(text.to_string());
+        }
+        let err = std::fs::read_to_string(dir.join("err")).unwrap_or_default();
+        let why = [text, err.trim(), out.trim()]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or("no answer");
+        let why: String = why.chars().take(300).collect();
+        Err(Error::Other(format!("Claude Code failed: {why}")))
+    }
+}
+
+impl Llm for ClaudeCodeLlm {
+    fn complete(&self, system: &str, user: &str) -> Result<String> {
+        // An empty folder of its own: no project files or settings to pick up.
+        let dir = std::env::temp_dir().join(format!("cortex-claude-{}", crate::db::new_id()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir)?;
+        let result = self.run(&dir, system, user);
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+    fn name(&self) -> String {
+        format!("claude-code:{}", self.model)
+    }
+}
+
 /// Offline placeholder — no network, no key. Produces something usable so the
 /// UI flow works, while telling the user to connect a model for real output.
 #[allow(dead_code)]
@@ -493,6 +573,12 @@ pub fn from_spec(spec: &str, keys: &Keys) -> Option<Box<dyn Llm>> {
         "claude" | "anthropic" => nonempty(&keys.claude).map(|k| {
             Box::new(ClaudeLlm { api_key: k.to_string(), model, max_tokens: None }) as Box<dyn Llm>
         }),
+        // Keyless. Only ever chosen by name: `from_spec_or_any` never falls back to it.
+        "claude-code" => Some(Box::new(ClaudeCodeLlm {
+            model,
+            program: crate::ingest::which("claude"),
+            timeout: std::time::Duration::from_secs(900),
+        })),
         "custom" => nonempty(&keys.custom_endpoint).map(|base| {
             Box::new(OpenAiCompatLlm {
                 base_url: base.to_string(),
@@ -651,6 +737,64 @@ fn repair_json(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn fake_claude(script: &str, timeout_ms: u64) -> (ClaudeCodeLlm, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("fake-claude-{}", crate::db::new_id()));
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let llm = ClaudeCodeLlm {
+            model: "sonnet".into(),
+            program: Some(path.to_string_lossy().into_owned()),
+            timeout: std::time::Duration::from_millis(timeout_ms),
+        };
+        (llm, path)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_code_runs_locked_down_and_without_api_keys() {
+        std::env::set_var("ANTHROPIC_API_KEY", "must-not-be-passed");
+        // Answers with what it was given.
+        let (llm, path) = fake_claude(
+            r#"printf '{"is_error":false,"result":"%s|%s|%s|key=%s"}' "$*" "$(cat system)" "$(cat)" "$ANTHROPIC_API_KEY""#,
+            10_000,
+        );
+        let got = llm.complete("SYS", "USER").unwrap();
+        for flag in ["--safe-mode", "--tools  --strict-mcp-config", "--disallowedTools mcp__*", "--model sonnet"] {
+            assert!(got.contains(flag), "{flag} missing: {got}");
+        }
+        assert!(got.ends_with("|SYS|USER|key="), "{got}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_code_reports_errors_and_timeouts() {
+        let (llm, a) = fake_claude(r#"echo '{"is_error":true,"result":"usage limit reached"}'"#, 10_000);
+        assert!(llm.complete("s", "u").unwrap_err().to_string().contains("usage limit reached"));
+        let (llm, b) = fake_claude("echo 'not logged in' >&2; exit 1", 10_000);
+        assert!(llm.complete("s", "u").unwrap_err().to_string().contains("not logged in"));
+        let (llm, c) = fake_claude("exec sleep 30", 200);
+        assert!(llm.complete("s", "u").unwrap_err().to_string().contains("too long"));
+        for path in [a, b, c] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Uses a little of the signed-in plan: `cargo test -- --ignored claude_code_real`.
+    #[test]
+    #[ignore]
+    fn claude_code_real() {
+        let keys = Keys {
+            gemini: None, openrouter: None, openai: None, claude: None,
+            custom_api_key: None, custom_endpoint: None, ollama_url: None,
+        };
+        let llm = from_spec("claude-code:haiku", &keys).unwrap();
+        let got = llm.complete("Whatever the user says, answer exactly PINEAPPLE.", "banana").unwrap();
+        assert!(got.contains("PINEAPPLE"), "{got}");
+    }
 
     #[test]
     fn extract_json_from_fenced_prose() {

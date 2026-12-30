@@ -638,6 +638,9 @@ fn auto_rename_source(state: &State<AppState>, source_id: &str, original_name: &
             Ok(Some(s)) => s,
             _ => DEFAULT_CHAT_MODEL.to_string(),
         };
+        if guard_offline_llm(&c, &spec).is_err() {
+            return; // offline mode: no excerpt leaves this machine
+        }
         match read_keys(&c) {
             Ok(k) => (spec, k),
             Err(_) => return,

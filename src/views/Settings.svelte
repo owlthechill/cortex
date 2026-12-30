@@ -135,6 +135,11 @@
       { id: "claude-sonnet-4-6",          label: "Claude Sonnet 4.6 — ★ premium" },
       { id: "claude-opus-4-8",            label: "Claude Opus 4.8 — top, pricey" },
     ] },
+    { id: "claude-code", label: "Claude Code (your plan)", models: [
+      { id: "sonnet", label: "Sonnet — balanced" },
+      { id: "haiku",  label: "Haiku — fastest, lightest on your limits" },
+      { id: "opus",   label: "Opus — strongest, heaviest on your limits" },
+    ] },
     { id: "ollama", label: "Ollama (local)", models: [
       { id: "mistral-small", label: "Mistral Small — light, local" },
       { id: "qwen2.5:32b",   label: "Qwen 2.5 32B — local" },
@@ -1190,11 +1195,13 @@
   );
   const ollamaAvailable = $derived(!isMobile || hasHomelabOllama);
 
-  // Provider list for a task, with Ollama dropped on mobile when no homelab is set
-  // (so it isn't offered when it can't possibly work).
+  // Provider list for a task. Ollama is dropped on mobile when no homelab is set, and
+  // Claude Code on mobile always: it can't possibly work there.
   function providersFor(taskId: TaskId) {
     const base = taskId === "embedding" ? EMBED_PROVIDERS : PROVIDERS;
-    return ollamaAvailable ? base : base.filter((p) => p.id !== "ollama");
+    return base.filter(
+      (p) => (ollamaAvailable || p.id !== "ollama") && (!isMobile || p.id !== "claude-code"),
+    );
   }
 
   // Options for a task's model picker: OpenRouter → live catalog; Ollama → installed
@@ -1492,6 +1499,11 @@ Notes: {about}</pre>
         <div class="set-note mono">
           <Icon name="diamond" size={11} color="var(--accent)" />
           Ollama tasks run fully offline on this machine or your homelab — no key required.
+        </div>
+        <div class="set-note mono">
+          <Icon name="diamond" size={11} color="var(--accent)" />
+          Claude Code tasks need no key: they use the <span class="mono">claude</span> command and your plan's
+          limits, and send your source text to Anthropic. Token budgets do not apply.
         </div>
       </div>
 
