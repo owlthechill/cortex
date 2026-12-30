@@ -8,35 +8,13 @@
   import ChatPanel from "../components/ChatPanel.svelte";
   import { isMobile } from "../lib/platform";
   import { tick } from "svelte";
+  import { citedPlace, findCited } from "../lib/loc";
 
   // ---- state ----
   let chunks = $state<ChunkInfo[]>([]);
   let loading = $state(true);
   let split = $state(58); // percent for left pane
   let dragging = $state(false);
-
-  // Citation deep-link: when a source is opened from a ⟦… · loc⟧ chip, scroll to the
-  // chunk whose loc matches the cited location and flash it. Best-effort — no match just
-  // opens the source. Re-runs when chunks finish loading.
-  $effect(() => {
-    const loc = app.sourceJumpLoc;
-    void chunks;
-    if (!loc || chunks.length === 0) return;
-    const lc = loc.toLowerCase();
-    const target = chunks.find((c) => {
-      const cl = (c.loc ?? "").toLowerCase();
-      return !!cl && (cl === lc || cl.includes(lc) || lc.includes(cl));
-    });
-    app.sourceJumpLoc = null; // consume
-    if (!target) return;
-    void tick().then(() => {
-      const el = document.getElementById("sv-chunk-" + target.ord);
-      if (!el) return;
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.classList.add("sv-chunk-flash");
-      setTimeout(() => el.classList.remove("sv-chunk-flash"), 1600);
-    });
-  });
 
   // Mobile: zoom is locked app-wide (native-app feel), but a source IS the one place
   // you need pinch-zoom — to read a dense PDF/slide. Unlock the viewport while this
@@ -80,6 +58,46 @@
   );
   // Anything with a dedicated preview skips the chunk-list fallback.
   const hasPreview = $derived(isPdfDoc || isImage || isAudio || isText);
+
+  // ---- citation deep-link ----
+  // A ⟦source · loc⟧ chip opens the source at that place: the PDF page, the timed line
+  // of a video's text, or else the matching chunk. No match just opens the source.
+  let jump = $state<{ id: string; page: number } | null>(null);
+  let textBox = $state<HTMLElement | null>(null);
+  const pdfPage = $derived(jump && jump.id === app.activeSource?.id ? jump.page : null);
+
+  function flash(el: Element | null | undefined) {
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("sv-chunk-flash");
+    setTimeout(() => el.classList.remove("sv-chunk-flash"), 1600);
+  }
+
+  $effect(() => {
+    const loc = app.sourceJumpLoc;
+    const source = app.activeSource;
+    if (!loc || !source) return;
+    const { page, time } = citedPlace(loc);
+    if (isPdfDoc) {
+      if (page) jump = { id: source.id, page };
+    } else if (isText) {
+      if (time) {
+        void tick().then(() =>
+          flash([...(textBox?.children ?? [])].find((el) => el.textContent?.includes(`[${time}]`))),
+        );
+      }
+    } else {
+      if (chunks.length === 0) return; // still loading
+      const target = findCited(chunks, loc);
+      if (target) void tick().then(() => flash(document.getElementById("sv-chunk-" + target.ord)));
+    }
+    app.sourceJumpLoc = null; // consume
+  });
+
+  // Mobile has no iframe to steer: scroll to the rendered page once all are drawn.
+  $effect(() => {
+    if (isMobile && pdfPage && !pdfRendering) pdfBox?.children[pdfPage - 1]?.scrollIntoView();
+  });
 
   // ---- mobile PDF rendering ----
   // iOS WKWebView only renders the FIRST page of an <iframe> PDF and won't scroll,
@@ -302,7 +320,14 @@
             <p class="pdf-note mono" style="font-size:var(--t-xs);color:var(--err,var(--warn));text-align:center;padding:12px">Couldn't render PDF: {pdfError}</p>
           {/if}
         {:else}
-          <iframe class="sv-frame" src={assetUrl} title={src?.name ?? "document"}></iframe>
+          <!-- Keyed: changing only the #page fragment does not move a loaded viewer. -->
+          {#key jump}
+            <iframe
+              class="sv-frame"
+              src={pdfPage ? `${assetUrl}#page=${pdfPage}` : assetUrl}
+              title={src?.name ?? "document"}
+            ></iframe>
+          {/key}
         {/if}
       {:else if isImage && assetUrl}
         <!-- Image preview, centered & fit -->
@@ -348,7 +373,10 @@
       {:else if isText && src?.content}
         <!-- Readable extracted text (txt / md / web / url, or content-only sources) -->
         <div class="pdf-page" style="width:100%;max-width:680px">
-          <p class="read pdf-note sv-text">{src.content}</p>
+          <!-- One element per line, so a cited time can be scrolled to. -->
+          <p class="read pdf-note sv-text" bind:this={textBox}>
+            {#each src.content.split("\n") as line}<span>{line + "\n"}</span>{/each}
+          </p>
         </div>
       {:else if loading}
         <div class="pdf-page" style="width:100%;max-width:560px">

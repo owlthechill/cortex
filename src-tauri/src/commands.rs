@@ -710,11 +710,12 @@ fn ocr_via_vision(state: &State<AppState>, kind: &str, path: Option<&str>) -> Re
         match model.ocr(std::slice::from_ref(img)) {
             Ok(t) => {
                 out.push_str(t.trim());
-                out.push_str("\n\n");
                 ok_pages += 1;
             }
             Err(e) => last_err = Some(e),
         }
+        // Page break even after a failed page, so later page numbers stay right.
+        out.push_str(if kind == "pdf" { "\n\x0c" } else { "\n\n" });
     }
     // Only surface an error if EVERY page failed; otherwise return what we got.
     if ok_pages == 0 {
@@ -757,7 +758,9 @@ fn ingest_remote(state: &State<AppState>, path: &str) -> Result<Option<String>> 
     if !resp.status().is_success() {
         return Err(Error::Other(format!("ingest service HTTP {}", resp.status())));
     }
-    Ok(Some(resp.text().map_err(|e| Error::Other(crate::error::redact(e).to_string()))?))
+    let text = resp.text().map_err(|e| Error::Other(crate::error::redact(e).to_string()))?;
+    // Its form feeds, if any, are not dependable page breaks: cite no page.
+    Ok(Some(text.replace('\x0c', "\n")))
 }
 
 /// Re-run ingestion for an EXISTING source in place: re-parse (re-OCR / re-
@@ -843,7 +846,7 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
         }
 
         emit_progress(&app, &id, "chunking", "splitting text", 50);
-        let chunks = ingest::chunk_text(&text, 900, 150);
+        let (chunks, locs) = ingest::chunk_source(&src.kind, &text);
         let (provider, gemini_key, ollama_url) = {
             let c = state.db.lock().unwrap();
             (
@@ -869,7 +872,7 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
                     src.topic_id.as_deref(),
                     i as i64,
                     chunk,
-                    None,
+                    locs[i].as_deref(),
                     vec.len() as i64,
                     &f32s_to_blob(vec),
                 )?;
@@ -1115,7 +1118,7 @@ pub async fn add_source(
     let chars = text.chars().count() as i64;
 
     emit_progress(&app, &source_id, "chunking", "splitting text", 35);
-    let chunks = ingest::chunk_text(&text, 900, 150);
+    let (chunks, locs) = ingest::chunk_source(&kind, &text);
 
     // 3. embed (no lock). Build embedder from settings.
     emit_progress(
@@ -1174,7 +1177,7 @@ pub async fn add_source(
                 input.topic_id.as_deref(),
                 i as i64,
                 chunk,
-                None,
+                locs[i].as_deref(),
                 vec.len() as i64,
                 &f32s_to_blob(vec),
             )?;

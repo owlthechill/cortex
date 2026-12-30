@@ -295,9 +295,10 @@ fn pdf_to_text(path: &str) -> Result<(String, Option<String>)> {
 /// degrade to a warning, never crash the ingest worker.
 fn pdf_extract_text_layer(path: &Path) -> Option<String> {
     let owned = path.to_path_buf();
-    std::panic::catch_unwind(move || pdf_extract::extract_text(&owned).ok())
+    std::panic::catch_unwind(move || pdf_extract::extract_text_by_pages(&owned).ok())
         .ok()
         .flatten()
+        .map(|pages| pages.join("\x0c"))
 }
 
 /// Convert docx/pptx to text via `libreoffice --headless --convert-to txt`.
@@ -737,35 +738,80 @@ fn youtube_via_http(url: &str) -> Result<(String, Option<String>)> {
     }
 }
 
-/// Strip YouTube timedtext XML (`<text start=… dur=…>…</text>`) to plain prose.
+/// Join captions into lines of about 30 seconds, each marked with its start time.
+fn timed_paragraphs(cues: Vec<(u64, String)>) -> String {
+    let mut out = String::new();
+    let mut began = 0;
+    for (start, text) in cues {
+        if out.is_empty() || start >= began + 30 {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            began = start;
+            out.push_str(&format!("[{}]", clock(start)));
+        }
+        out.push(' ');
+        out.push_str(&text);
+    }
+    out
+}
+
+/// Seconds as `m:ss`, or `h:mm:ss` from one hour up.
+fn clock(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// Strip YouTube timedtext XML (`<text start=… dur=…>…</text>`) to timed lines.
 fn timedtext_to_text(xml: &str) -> String {
-    let text_re = regex::Regex::new(r"(?s)<text[^>]*>(.*?)</text>").unwrap();
+    let text_re = regex::Regex::new(r"(?s)<text([^>]*)>(.*?)</text>").unwrap();
+    let start_re = regex::Regex::new(r#"start="([0-9.]+)""#).unwrap();
     let tag_re = regex::Regex::new(r"<[^>]+>").unwrap();
-    let mut parts: Vec<String> = Vec::new();
+    let mut cues = Vec::new();
+    let mut start = 0;
     for c in text_re.captures_iter(xml) {
-        let inner = tag_re.replace_all(&c[1], " ").into_owned();
+        if let Some(secs) = start_re.captures(&c[1]).and_then(|m| m[1].parse::<f64>().ok()) {
+            start = secs as u64;
+        }
+        let inner = tag_re.replace_all(&c[2], " ").into_owned();
         let t = decode_entities(&inner)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
         if !t.is_empty() {
-            parts.push(t);
+            cues.push((start, t));
         }
     }
-    parts.join(" ")
+    timed_paragraphs(cues)
 }
 
-/// Strip a WebVTT subtitle file to plain deduped prose.
+/// Start of a WebVTT cue line (`00:12:30.000 --> …`) in seconds.
+fn vtt_start(line: &str) -> Option<u64> {
+    let start = line.split_once("-->")?.0.trim().split('.').next()?;
+    start
+        .split(':')
+        .try_fold(0, |total, part| Some(total * 60 + part.parse::<u64>().ok()?))
+}
+
+/// Strip a WebVTT subtitle file to deduped, timed lines.
 fn vtt_to_text(vtt: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
+    let mut cues: Vec<(u64, String)> = Vec::new();
+    let mut start = 0;
     for line in vtt.lines() {
         let t = line.trim();
+        if let Some(secs) = vtt_start(t) {
+            start = secs;
+            continue;
+        }
         if t.is_empty()
             || t == "WEBVTT"
             || t.starts_with("Kind:")
             || t.starts_with("Language:")
             || t.starts_with("NOTE")
-            || t.contains("-->")
             || t.chars().all(|c| c.is_ascii_digit())
         {
             continue;
@@ -783,12 +829,12 @@ fn vtt_to_text(vtt: &str) -> String {
         }
         let cleaned = cleaned.trim().to_string();
         // Auto-captions roll the same line repeatedly — drop consecutive repeats.
-        if cleaned.is_empty() || out.last() == Some(&cleaned) {
+        if cleaned.is_empty() || cues.last().is_some_and(|(_, last)| *last == cleaned) {
             continue;
         }
-        out.push(cleaned);
+        cues.push((start, cleaned));
     }
-    out.join(" ")
+    timed_paragraphs(cues)
 }
 
 /// MIME type for an image source path (for OCR data URLs).
@@ -973,28 +1019,45 @@ pub fn tool(name: &str) -> Option<String> {
 
 /// Split text into bounded, overlapping chunks on word boundaries.
 pub fn chunk_text(text: &str, target: usize, overlap: usize) -> Vec<String> {
-    let words: Vec<&str> = text.split_whitespace().collect();
+    chunk_segments(&[(None, text)], target, overlap).into_iter().map(|(c, _)| c).collect()
+}
+
+/// `chunk_text` over located segments. A chunk takes the location of its first word
+/// that the chunk before it did not have, so the overlap does not pull it backwards.
+fn chunk_segments(
+    segments: &[(Option<String>, &str)],
+    target: usize,
+    overlap: usize,
+) -> Vec<(String, Option<String>)> {
+    let words: Vec<(&str, &Option<String>)> = segments
+        .iter()
+        .flat_map(|(loc, text)| text.split_whitespace().map(move |w| (w, loc)))
+        .collect();
     if words.is_empty() {
         return Vec::new();
     }
     let mut chunks = Vec::new();
     let mut cur = String::new();
     let mut start_idx = 0usize;
+    let mut fresh = 0usize;
     let mut i = 0usize;
+    let loc_at = |n: usize| words[n.min(words.len() - 1)].1.clone();
     while i < words.len() {
         if !cur.is_empty() {
             cur.push(' ');
         }
-        cur.push_str(words[i]);
+        cur.push_str(words[i].0);
         i += 1;
         if cur.len() >= target {
-            chunks.push(cur.clone());
+            chunks.push((cur.clone(), loc_at(fresh)));
+            fresh = i;
             // step back `overlap` chars worth of words for context continuity
             let mut back = 0usize;
             let mut j = i;
-            while j > start_idx && back < overlap {
+            // `+ 1`: always move on, even past a word longer than a whole chunk.
+            while j > start_idx + 1 && back < overlap {
                 j -= 1;
-                back += words[j].len() + 1;
+                back += words[j].0.len() + 1;
             }
             start_idx = j;
             i = j;
@@ -1003,9 +1066,42 @@ pub fn chunk_text(text: &str, target: usize, overlap: usize) -> Vec<String> {
         }
     }
     if !cur.trim().is_empty() {
-        chunks.push(cur.trim().to_string());
+        chunks.push((cur.trim().to_string(), loc_at(fresh)));
     }
     chunks
+}
+
+/// Chunk a parsed source, with the location a citation can point to. PDF text has a
+/// form feed after each page; video text has a `[m:ss]` mark at the start of each line.
+/// Returns the chunks and their locations, index for index.
+pub fn chunk_source(kind: &str, text: &str) -> (Vec<String>, Vec<Option<String>>) {
+    const TARGET: usize = 900;
+    const OVERLAP: usize = 150;
+    let chunks = match kind {
+        // A chunk never crosses a page, so its page number is exact.
+        "pdf" if text.contains('\x0c') => text
+            .split('\x0c')
+            .enumerate()
+            .flat_map(|(i, page)| {
+                chunk_segments(&[(Some(format!("p.{}", i + 1)), page)], TARGET, OVERLAP)
+            })
+            .collect(),
+        "yt" => {
+            let segments: Vec<(Option<String>, &str)> = text
+                .lines()
+                .map(|line| {
+                    let time = line
+                        .strip_prefix('[')
+                        .and_then(|l| l.split_once(']'))
+                        .map(|(t, _)| t.to_string());
+                    (time, line)
+                })
+                .collect();
+            chunk_segments(&segments, TARGET, OVERLAP)
+        }
+        _ => chunk_segments(&[(None, text)], TARGET, OVERLAP),
+    };
+    chunks.into_iter().unzip()
 }
 
 /// Embed a batch of chunk texts with the configured embedder.
@@ -1029,6 +1125,45 @@ mod tests {
             // allow one word of slop past target
             assert!(c.len() <= 200 + 12, "chunk too big: {}", c.len());
         }
+    }
+
+    #[test]
+    fn pdf_chunks_carry_their_page() {
+        let long = "word ".repeat(300);
+        let text = format!("first page\x0c\x0c{long}\x0c");
+        let (chunks, locs) = chunk_source("pdf", &text);
+        assert_eq!(chunks.len(), locs.len());
+        assert_eq!(locs[0].as_deref(), Some("p.1"));
+        assert!(locs.len() > 2 && locs[1..].iter().all(|l| l.as_deref() == Some("p.3")));
+        // no page breaks (homelab parser): no invented page number
+        assert_eq!(chunk_source("pdf", "plain text").1, vec![None]);
+    }
+
+    #[test]
+    fn video_chunks_start_at_their_first_new_line() {
+        let line = "word ".repeat(200);
+        let text = format!("[0:00] {line}\n[12:30] {line}\n[1:02:03] {line}");
+        let (_, locs) = chunk_source("yt", &text);
+        assert_eq!(locs[0].as_deref(), Some("0:00"));
+        assert!(locs.contains(&Some("12:30".into())));
+        assert_eq!(locs.last().unwrap().as_deref(), Some("1:02:03"));
+    }
+
+    #[test]
+    fn captions_keep_their_times() {
+        let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nhello\n\n\
+                   00:00:05.000 --> 00:00:07.000\nhello\nthere\n\n\
+                   01:02:03.500 --> 01:02:05.000 align:start\nlater";
+        assert_eq!(vtt_to_text(vtt), "[0:01] hello there\n[1:02:03] later");
+        let xml = r#"<text start="750.2" dur="2">a &amp; b</text><text start="790" dur="1">c</text>"#;
+        assert_eq!(timedtext_to_text(xml), "[12:30] a & b\n[13:10] c");
+    }
+
+    #[test]
+    fn chunker_gets_past_a_huge_word() {
+        let text = format!("a b {} c d", "x".repeat(1000));
+        let chunks = chunk_text(&text, 900, 150);
+        assert!(chunks.len() < 5 && chunks.last().unwrap().ends_with("c d"));
     }
 
     #[test]
