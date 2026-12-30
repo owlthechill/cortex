@@ -740,10 +740,8 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_claude(script: &str, timeout_ms: u64) -> (ClaudeCodeLlm, std::path::PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let path = std::env::temp_dir().join(format!("fake-claude-{}", crate::db::new_id()));
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::fake_program(&path, &format!("#!/bin/sh\n{script}\n"));
         let llm = ClaudeCodeLlm {
             model: "sonnet".into(),
             program: Some(path.to_string_lossy().into_owned()),

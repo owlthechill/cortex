@@ -481,6 +481,22 @@ pub fn run() {
         });
 }
 
+/// Write a shell script that a test then runs. A child process does the writing: a file
+/// written here stays open in whatever another test forks meanwhile, and running it then
+/// fails with "Text file busy".
+#[cfg(all(test, unix))]
+pub(crate) fn fake_program(path: &std::path::Path, script: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"cat > "$1" && chmod 700 "$1""#, "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
 #[cfg(test)]
 mod pipeline_tests {
     //! End-to-end offline proof of the ingestion + retrieval data flow, exercised

@@ -253,11 +253,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_browser_that_hangs_or_is_missing_leaves_the_file_alone() {
-        use std::os::unix::fs::PermissionsExt;
         let (bin, dest, pid) = (scratch("browser"), scratch("out.pdf"), scratch("pid"));
         let script = format!("#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n", pid.display());
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::fake_program(&bin, &script);
         std::fs::write(&dest, "old").unwrap();
 
         let bins = [bin.clone()];

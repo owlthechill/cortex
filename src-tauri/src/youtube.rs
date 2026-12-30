@@ -687,11 +687,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_warning_alone_is_not_a_block() {
-        use std::os::unix::fs::PermissionsExt;
         let fake = |script: &str| {
             let path = std::env::temp_dir().join(format!("fake-ytdlp-{}", crate::db::new_id()));
-            std::fs::write(&path, format!("#!/bin/sh\necho 'WARNING: try again later' >&2\n{script}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            crate::fake_program(&path, &format!("#!/bin/sh\necho 'WARNING: try again later' >&2\n{script}\n"));
             path.to_string_lossy().into_owned()
         };
         let worked = fake("echo '{\"duration\": 5}'");

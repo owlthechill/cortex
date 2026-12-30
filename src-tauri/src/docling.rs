@@ -326,12 +326,10 @@ mod tests {
     /// A stand-in for uv, so no Docling is needed.
     #[cfg(unix)]
     fn fake_uv(script: &str) -> (Setup, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("cortex-uv-{}", crate::db::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let uv = dir.join("uv");
-        std::fs::write(&uv, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::fake_program(&uv, &format!("#!/bin/sh\n{script}\n"));
         std::fs::write(dir.join("a.pdf"), "x").unwrap();
         let setup = Setup {
             uv: uv.to_string_lossy().into_owned(),
@@ -365,7 +363,7 @@ mod tests {
         assert!(seen.contains("reading p. 1"), "{seen}");
 
         let got = run("echo 'Stopped: 3 pages could not be read.' >&2; exit 2", "bad", &|_| {});
-        assert!(matches!(got, Err(Failure::Failed(why)) if why.starts_with("3 pages")));
+        assert!(matches!(&got, Err(Failure::Failed(why)) if why.starts_with("3 pages")), "{:?}", got.err());
 
         // cancel kills the children too, or the sleep would hold the pipes open
         let got = run("echo started >&2; sleep 30 & wait", "stop", &|line| {
