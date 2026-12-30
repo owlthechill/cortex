@@ -71,7 +71,7 @@
           <div class="eyebrow">First run</div>
           <h1 class="read onb-h">A calm place for hard subjects.</h1>
           <p class="onb-p read">
-            Cortex turns lectures, PDFs, recordings and the web into structured study material —
+            Cortex turns lectures, PDFs, audio files and the web into structured study material —
             cheatsheets you can trust, flashcards, and a chat that stays scoped to exactly what
             you ask. Five quick steps; you can change anything later.
           </p>
@@ -81,8 +81,8 @@
               <span>Completeness-checked cheatsheets — nothing silently dropped</span>
             </div>
             <div class="onb-feat">
-              <Icon name="record" size={15} color="var(--accent)" />
-              <span>Lecture recording &amp; transcription, built in</span>
+              <Icon name="mic" size={15} color="var(--accent)" />
+              <span>Audio file transcription, built in</span>
             </div>
             <div class="onb-feat">
               <Icon name="cmd" size={15} color="var(--accent)" />

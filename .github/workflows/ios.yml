@@ -67,12 +67,11 @@ jobs:
       - name: Initialise the iOS project
         run: cargo tauri ios init --ci
 
-      - name: Patch iOS Info.plist (ATS + mic + per-build version)
+      - name: Patch iOS Info.plist (ATS + per-build version)
         # (1) ATS: iOS blocks plain-HTTP LAN/Tailscale by default → the homelab test +
         #     sync/whisper/searx/ingest calls fail. Allow them (narrow to NSExceptionDomains
         #     before any App Store submission).
-        # (2) Mic: lecture recording needs NSMicrophoneUsageDescription or iOS kills capture.
-        # (3) Per-build version: tauri.conf.json stays 1.0.7 (shared with desktop), so every
+        # (2) Per-build version: tauri.conf.json stays 1.0.7 (shared with desktop), so every
         #     sideload IPA had the SAME version and LiveContainer/SideStore wouldn't offer the
         #     update. Stamp a unique, monotonic CFBundleShortVersionString (1.0.<run#>) into the
         #     iOS bundle ONLY, so each build shows up as a new version to sideload.
@@ -86,15 +85,12 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$plist"
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$plist"
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$plist"
-            /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Cortex records lectures and uploads the audio to your homelab for transcription." "$plist" 2>/dev/null || true
-            # Background audio: keep the lecture recording alive when the phone is
-            # locked or the app is backgrounded (AVAudioSession + this mode = iOS
-            # keeps the process running while it records).
+            # Background audio: keep playback going when the phone is locked.
             /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$plist" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$plist"
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$plist"
-            # Export compliance: Cortex uses only standard/mass-market crypto (HTTPS +
-            # ChaCha20-Poly1305 for credential sync), which qualifies for the exemption — set
+            # Export compliance: Cortex uses only standard/mass-market crypto (HTTPS),
+            # which qualifies for the exemption — set
             # this so App Store Connect doesn't ask the encryption question on every build.
             /usr/libexec/PlistBuddy -c "Delete :ITSAppUsesNonExemptEncryption" "$plist" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$plist" 2>/dev/null || true
@@ -159,12 +155,11 @@ jobs:
       - name: Initialise the iOS project
         run: cargo tauri ios init --ci
 
-      - name: Patch iOS Info.plist (ATS + mic + per-build version)
+      - name: Patch iOS Info.plist (ATS + per-build version)
         # (1) ATS: iOS blocks plain-HTTP LAN/Tailscale by default → the homelab test +
         #     sync/whisper/searx/ingest calls fail. Allow them (narrow to NSExceptionDomains
         #     before any App Store submission).
-        # (2) Mic: lecture recording needs NSMicrophoneUsageDescription or iOS kills capture.
-        # (3) Per-build version: tauri.conf.json stays 1.0.7 (shared with desktop), so every
+        # (2) Per-build version: tauri.conf.json stays 1.0.7 (shared with desktop), so every
         #     sideload IPA had the SAME version and LiveContainer/SideStore wouldn't offer the
         #     update. Stamp a unique, monotonic CFBundleShortVersionString (1.0.<run#>) into the
         #     iOS bundle ONLY, so each build shows up as a new version to sideload.
@@ -178,15 +173,12 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$plist"
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$plist"
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$plist"
-            /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Cortex records lectures and uploads the audio to your homelab for transcription." "$plist" 2>/dev/null || true
-            # Background audio: keep the lecture recording alive when the phone is
-            # locked or the app is backgrounded (AVAudioSession + this mode = iOS
-            # keeps the process running while it records).
+            # Background audio: keep playback going when the phone is locked.
             /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$plist" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$plist"
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$plist"
-            # Export compliance: Cortex uses only standard/mass-market crypto (HTTPS +
-            # ChaCha20-Poly1305 for credential sync), which qualifies for the exemption — set
+            # Export compliance: Cortex uses only standard/mass-market crypto (HTTPS),
+            # which qualifies for the exemption — set
             # this so App Store Connect doesn't ask the encryption question on every build.
             /usr/libexec/PlistBuddy -c "Delete :ITSAppUsesNonExemptEncryption" "$plist" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$plist" 2>/dev/null || true
@@ -494,12 +486,11 @@ jobs:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: cargo tauri ios init --ci
 
-      - name: Patch iOS Info.plist (ATS + mic + per-build version)
+      - name: Patch iOS Info.plist (ATS + per-build version)
         # (1) ATS: iOS blocks plain-HTTP LAN/Tailscale by default → the homelab test +
         #     sync/whisper/searx/ingest calls fail. Allow them (narrow to NSExceptionDomains
         #     before any App Store submission).
-        # (2) Mic: lecture recording needs NSMicrophoneUsageDescription or iOS kills capture.
-        # (3) Per-build version: tauri.conf.json stays 1.0.7 (shared with desktop), so every
+        # (2) Per-build version: tauri.conf.json stays 1.0.7 (shared with desktop), so every
         #     sideload IPA had the SAME version and LiveContainer/SideStore wouldn't offer the
         #     update. Stamp a unique, monotonic CFBundleShortVersionString (1.0.<run#>) into the
         #     iOS bundle ONLY, so each build shows up as a new version to sideload.
@@ -513,15 +504,12 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$plist"
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$plist"
             /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$plist"
-            /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Cortex records lectures and uploads the audio to your homelab for transcription." "$plist" 2>/dev/null || true
-            # Background audio: keep the lecture recording alive when the phone is
-            # locked or the app is backgrounded (AVAudioSession + this mode = iOS
-            # keeps the process running while it records).
+            # Background audio: keep playback going when the phone is locked.
             /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$plist" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$plist"
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$plist"
-            # Export compliance: Cortex uses only standard/mass-market crypto (HTTPS +
-            # ChaCha20-Poly1305 for credential sync), which qualifies for the exemption — set
+            # Export compliance: Cortex uses only standard/mass-market crypto (HTTPS),
+            # which qualifies for the exemption — set
             # this so App Store Connect doesn't ask the encryption question on every build.
             /usr/libexec/PlistBuddy -c "Delete :ITSAppUsesNonExemptEncryption" "$plist" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$plist" 2>/dev/null || true

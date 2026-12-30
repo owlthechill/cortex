@@ -23,7 +23,6 @@ tauri-plugin-notification = "2"
 # (no fork/exec in the sandbox).
 tauri-plugin-opener = "2"
 base64 = "0.22"
-percent-encoding = "2"
 # Jitter for YouTube request pacing.
 rand_core = { version = "0.6", features = ["getrandom"] }
 # API keys and tokens live in the OS credential store (secrets.rs), not SQLite.
@@ -73,20 +72,10 @@ windows-native-keyring-store = "1"
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
-# iOS-only: native lecture recording (AVAudioRecorder via the objc2 bindings).
-# WKWebView's custom-scheme pages aren't a secure context, so getUserMedia does
-# not exist on iOS — the mic must be captured natively (src/recorder.rs).
+# iOS-only.
 [target.'cfg(target_os = "ios")'.dependencies]
 # iOS apps can only use the data-protection keychain.
 apple-native-keyring-store = { version = "1", features = ["protected"] }
-objc2 = "0.6"
-block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = [
-  "std", "NSString", "NSURL", "NSDictionary", "NSValue", "NSError", "NSObject",
-] }
-objc2-avf-audio = { version = "0.3", default-features = false, features = [
-  "std", "block2", "AVAudioRecorder", "AVAudioSession", "AVAudioSessionTypes", "AVAudioSettings",
-] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2.0", features = ["v2_8"] }

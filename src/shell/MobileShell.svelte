@@ -26,7 +26,6 @@
   import DiffModal from "../components/DiffModal.svelte";
   import SourceMetaModal from "../components/SourceMetaModal.svelte";
   import PomodoroPanel from "../components/PomodoroPanel.svelte";
-  import RecordingActivity from "../components/RecordingActivity.svelte";
   // Subject detail sheet — self-managed via
   // app.subjectPanelOpen; only mounted by the desktop App.svelte otherwise.
   import SubjectPanel from "../components/SubjectPanel.svelte";
@@ -39,7 +38,6 @@
   let CalendarViewC = $state<any>(null);
   let AnalyticsViewC = $state<any>(null);
   let ExamViewC = $state<any>(null);
-  let RecorderViewC = $state<any>(null);
   const loadSettings = () =>
     SettingsView ?? import("../views/Settings.svelte").then((m) => (SettingsView = m.default));
   const loadCalendar = () =>
@@ -48,14 +46,11 @@
     AnalyticsViewC ?? import("../views/AnalyticsView.svelte").then((m) => (AnalyticsViewC = m.default));
   const loadExam = () =>
     ExamViewC ?? import("../views/ExamView.svelte").then((m) => (ExamViewC = m.default));
-  const loadRecorder = () =>
-    RecorderViewC ?? import("../views/Recorder.svelte").then((m) => (RecorderViewC = m.default));
   $effect(() => {
     if (app.view === "settings") void loadSettings();
     else if (app.view === "calendar") void loadCalendar();
     else if (app.view === "analytics") void loadAnalytics();
     else if (app.view === "exam") void loadExam();
-    else if (app.view === "recorder") void loadRecorder();
   });
 
   // If we land on the subject view with nothing active (fresh install), show Home.
@@ -76,7 +71,7 @@
   // "Deep" views sit under something (a subject/source) and show a back chevron;
   // top-level destinations show the hamburger instead.
   const isDeep = $derived(
-    ["subject", "source", "add-subject", "gen-material", "exam", "recorder"].includes(app.view)
+    ["subject", "source", "add-subject", "gen-material", "exam"].includes(app.view)
   );
   function back() {
     if (app.view === "source") {
@@ -84,7 +79,7 @@
       return;
     }
     // Subject-scoped views go up to the subject; subject / new-subject → Home.
-    if (["gen-material", "exam", "recorder"].includes(app.view) && app.activeSubject) {
+    if (["gen-material", "exam"].includes(app.view) && app.activeSubject) {
       app.setView("subject");
       return;
     }
@@ -154,7 +149,6 @@
   const NAV = [
     { id: "dashboard",   icon: "home",     label: "Home" },
     { id: "add-source",  icon: "doc",      label: "Add source" },
-    { id: "recorder",    icon: "record",   label: "Record lecture" },
     { id: "calendar",    icon: "calendar", label: "Calendar" },
     { id: "notes",       icon: "reader",   label: "Notes" },
     { id: "analytics",   icon: "chart",    label: "Insights" },
@@ -202,8 +196,6 @@
       {#if ExamViewC}{@const C = ExamViewC}<C />{/if}
     {:else if app.view === "settings"}
       {#if SettingsView}{@const C = SettingsView}<C />{/if}
-    {:else if app.view === "recorder"}
-      {#if RecorderViewC}{@const C = RecorderViewC}<C />{/if}
     {:else}
       <!-- Safety net: any view the shell doesn't render falls back to Home. -->
       <Dashboard />
@@ -257,7 +249,6 @@
 <DiffModal />
 <SourceMetaModal />
 <PomodoroPanel />
-<RecordingActivity />
 <SubjectPanel />
 
 <style>

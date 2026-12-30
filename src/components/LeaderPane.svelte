@@ -9,7 +9,6 @@
     s: () => app.goToSources(),
     h: () => app.goToCheatsheet(),
     c: () => { app.chatOpen = true; },
-    r: () => app.setView("recorder"),
     // Flashcards/quizzes live on the materials tab — land there (the bare
     // setView("subject") used to leave you on the wrong tab, a dead-end).
     f: () => { app.setView("subject"); app.setTab("materials"); },

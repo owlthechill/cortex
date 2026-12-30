@@ -14,7 +14,6 @@ export type View =
   | "source"
   | "add-source"
   | "add-subject"
-  | "recorder"
   | "gen-material"
   | "notes"
   | "calendar"

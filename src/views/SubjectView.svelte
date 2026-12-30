@@ -431,7 +431,7 @@
               >
                 <Icon name="doc" size={26} color="var(--fg-faint)" />
                 <h1 class="read" style:font-size="var(--r-xl)" style:color="var(--fg-bright)" style:font-weight="500">No sources yet</h1>
-                <p class="mono muted">Add a lecture, PDF, link, recording or photo to start building this subject.</p>
+                <p class="mono muted">Add a lecture, PDF, link, audio file or photo to start building this subject.</p>
                 <button class="btn btn--primary" onclick={() => app.setView("add-source")}>
                   <Icon name="plus" size={13} /> Add source
                 </button>

@@ -25,7 +25,6 @@
     }
   });
 
-  const isRecord = $derived(app.metaModal?.mode === "record");
   const type = $derived(app.metaModal?.type ?? "audio");
   const typeLabel = $derived(
     ({ pdf: "PDF", pptx: "PPTX", docx: "DOCX", web: "WEB", yt: "YT", audio: "AUDIO", image: "IMAGE" } as Record<string, string>)[type]
@@ -54,46 +53,12 @@
     const m = app.metaModal;
     const name = title.trim();
 
-    // Record-save flow: the modal carries the captured audio bytes. This is the
-    // real action implied by mode === "record" — persist via the recording
-    // command, which transcribes + ingests the audio as a searchable source.
-    // NOTE: the live Recorder saves directly via api.saveRecording and does NOT
-    // route through this modal, so this branch only fires when a payload that
-    // actually carries audio is handed to the modal — it cannot break that path.
-    const audio: number[] | undefined = Array.isArray(m?.audio) ? m.audio : undefined;
-    const subjectId: string | undefined = m?.subjectId ?? app.activeSubject?.id;
-
-    if (isRecord && audio && subjectId) {
-      saving = true;
-      try {
-        const topicId = (m?.topicId ?? app.activeSubject?.topics[0]?.id) || undefined;
-        const res = await api.saveRecording(
-          subjectId,
-          name || "Untitled recording",
-          audio,
-          topicId,
-        );
-        await app.refresh();
-        app.pushToast({
-          kind: res.warning ? "warning" : "success",
-          title: "Recording saved",
-          body: res.warning ?? `${name || "Untitled recording"} · ${res.chunk_count} chunks embedded.`,
-        });
-        app.metaModal = null;
-      } catch (e) {
-        app.pushToast({ kind: "error", title: "Couldn't save recording", body: String(e) });
-      } finally {
-        saving = false;
-      }
-      return;
-    }
-
-    // No backend update_source command exists, and the modal carries no audio to
-    // persist. Rather than emit a false "updated" success, acknowledge and close.
+    // No backend update_source command exists. Rather than emit a false
+    // "updated" success, acknowledge and close.
     app.pushToast({
       kind: "info",
-      title: isRecord ? "Nothing to save" : "Details noted",
-      body: name || (isRecord ? "No recording attached" : "No backing source to update"),
+      title: "Details noted",
+      body: name || "No backing source to update",
     });
     app.metaModal = null;
   }
@@ -116,8 +81,8 @@
     <div class="meta-modal" role="presentation" onmousedown={e => e.stopPropagation()}>
       <header class="meta-head">
         <div>
-          <div class="eyebrow">{isRecord ? "Save recording" : "Edit source"}</div>
-          <div class="meta-title-h mono">{isRecord ? "New lecture recording" : "Source details"}</div>
+          <div class="eyebrow">Edit source</div>
+          <div class="meta-title-h mono">Source details</div>
         </div>
         <button class="btn btn--icon btn--sm btn--ghost" onclick={close}>
           <Icon name="x" size={12} />
@@ -125,13 +90,6 @@
       </header>
 
       <div class="meta-body">
-        {#if isRecord}
-          <div class="meta-rec-note mono">
-            <Icon name="check" size={13} color="var(--ok)" />
-            Recorded {app.metaModal?.meta ?? ""} · transcribed. Confirm where it lives before saving.
-          </div>
-        {/if}
-
         <!-- Title field -->
         <div class="field">
           <!-- svelte-ignore a11y_label_has_associated_control -->
@@ -209,7 +167,7 @@
       <footer class="meta-foot">
         <button class="btn btn--ghost" onclick={close}>Cancel</button>
         <button class="btn btn--primary" onclick={save} disabled={saving}>
-          <Icon name="check" size={13} /> {isRecord ? "Save source" : "Save changes"}
+          <Icon name="check" size={13} /> Save changes
         </button>
       </footer>
     </div>

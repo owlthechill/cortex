@@ -358,73 +358,10 @@ export const listExams = (subjectId: string) =>
 export const getExam = (id: string) => invoke<ExamRec>("get_exam", { id });
 export const deleteExam = (id: string) => invoke<void>("delete_exam", { id });
 
-// ---- lecture recording (Whisper) ----
-export const saveRecording = (
-  subjectId: string,
-  name: string,
-  audio: number[],
-  topicId?: string,
-  ext?: string
-) => invoke<IngestResult>("save_recording", { subjectId, name, audio, topicId, ext });
-
-/** Raw-bytes save: the audio rides the invoke body as-is (no JSON number[]),
- * which is the only sane transport for hour-long recordings (~100MB). Metadata
- * travels in headers (percent-encoded — header values must be ASCII-safe). */
-export const saveRecordingRaw = (
-  subjectId: string,
-  name: string,
-  audio: Uint8Array,
-  topicId?: string,
-  ext?: string,
-  diarize?: boolean
-) =>
-  invoke<IngestResult>("save_recording_raw", audio, {
-    headers: {
-      "x-subject-id": encodeURIComponent(subjectId),
-      "x-name": encodeURIComponent(name),
-      ...(topicId ? { "x-topic-id": encodeURIComponent(topicId) } : {}),
-      ...(ext ? { "x-ext": encodeURIComponent(ext) } : {}),
-      ...(diarize !== undefined ? { "x-diarize": String(diarize) } : {}),
-    },
-  });
-
-// Near-live transcription: transcribe an audio slice and return its text (or ""
-// if no Whisper transcriber is installed). Used by the recorder's live panel.
-export const transcribePartial = (audio: number[], ext?: string) =>
-  invoke<string>("transcribe_partial", { audio, ext });
-
 // Validate the homelab Whisper setup end to end: server reachable + configured
 // model installed (downloading it on the spot if missing). Resolves to a
 // human-readable status; rejects with what to fix.
 export const checkWhisperModel = () => invoke<string>("check_whisper_model");
-
-// ---- native (iOS) lecture recording ----
-// WKWebView's custom-scheme pages are not a secure context, so getUserMedia is
-// unavailable on iOS — capture runs natively (AVAudioRecorder) behind these
-// commands instead, and keeps recording while the phone is locked.
-export const nativeRecStart = () => invoke<void>("native_rec_start");
-export const nativeRecPause = () => invoke<void>("native_rec_pause");
-export const nativeRecResume = () => invoke<void>("native_rec_resume");
-/** Stop and return the recorded file's path + duration (secs). */
-export const nativeRecStop = () =>
-  invoke<{ path: string; secs: number }>("native_rec_stop");
-export const nativeRecCancel = () => invoke<void>("native_rec_cancel");
-/** Metering sample: input level 0..1 for the waveform + authoritative elapsed
- * seconds (webview timers freeze while the phone is locked; the recorder's
- * clock doesn't). */
-export const nativeRecLevel = () =>
-  invoke<{ level: number; secs: number }>("native_rec_level");
-/** Delete a stopped-but-unsaved native recording file. */
-export const nativeRecDiscardFile = (path: string) =>
-  invoke<void>("native_rec_discard", { path });
-/** Save a recording that already lives in a backend file (native capture path). */
-export const saveRecordingPath = (
-  subjectId: string,
-  name: string,
-  path: string,
-  topicId?: string,
-  diarize?: boolean
-) => invoke<IngestResult>("save_recording_path", { subjectId, name, path, topicId, diarize });
 
 // ---- settings (bulk) ----
 export const getAllSettings = () => invoke<Record<string, string>>("get_all_settings");

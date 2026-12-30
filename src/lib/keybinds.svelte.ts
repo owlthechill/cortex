@@ -11,7 +11,6 @@ export type Action =
   | "toggleChat"
   | "toggleSidebar"
   | "newSubject"
-  | "recorder"
   | "cycleTheme"
   | "music"
   | "insert"
@@ -25,7 +24,6 @@ export const ACTION_LABELS: Record<Action, string> = {
   toggleChat: "Toggle chat",
   toggleSidebar: "Toggle sidebar",
   newSubject: "New subject",
-  recorder: "Record lecture",
   cycleTheme: "Cycle theme",
   music: "Music panel",
   insert: "Insert / focus compose",
@@ -35,7 +33,7 @@ export const ACTION_LABELS: Record<Action, string> = {
 };
 
 export const ACTION_ORDER: Action[] = [
-  "cmdk", "leader", "toggleChat", "toggleSidebar", "newSubject", "recorder",
+  "cmdk", "leader", "toggleChat", "toggleSidebar", "newSubject",
   "cycleTheme", "music", "insert", "dashboard", "help", "dismissToast",
 ];
 
@@ -45,7 +43,6 @@ export const HELIX_BINDS: Record<Action, string> = {
   toggleChat: "c",
   toggleSidebar: "b",
   newSubject: "n",
-  recorder: "r",
   cycleTheme: "t",
   music: "m",
   insert: "i",
@@ -77,7 +74,6 @@ export const LEADER_ACTIONS: LeaderAction[] = [
   { key: "s", label: "Sources",     detail: "view all sources" },
   { key: "h", label: "Cheatsheet",  detail: "back to your sheet" },
   { key: "c", label: "Chat",        detail: "open chat dock" },
-  { key: "r", label: "Record",      detail: "lecture recorder" },
   { key: "f", label: "Flashcards",  detail: "decks & study" },
   { key: "e", label: "Materials",   detail: "study materials" },
   { key: "d", label: "Review cheatsheet", detail: "draft + history" },

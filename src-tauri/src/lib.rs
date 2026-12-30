@@ -20,7 +20,6 @@ mod mpv;
 mod notes;
 mod parts;
 mod pdf;
-mod recorder;
 mod repo;
 mod review;
 mod secrets;
@@ -187,28 +186,13 @@ pub fn run() {
                     .build(app)?;
             }
 
-            // On Linux (WebKitGTK) getUserMedia is denied by default, which
-            // surfaces as NotAllowedError in the recorder. Auto-grant audio
-            // media permission requests for the app's own webview.
             #[cfg(target_os = "linux")]
             {
                 use tauri::Manager;
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.with_webview(|webview| {
-                        use webkit2gtk::glib::Cast;
-                        use webkit2gtk::{
-                            PermissionRequestExt, UserMediaPermissionRequest, WebViewExt,
-                        };
+                        use webkit2gtk::WebViewExt;
                         let wv = webview.inner();
-                        wv.connect_permission_request(|_wv, req| {
-                            if req.downcast_ref::<UserMediaPermissionRequest>().is_some() {
-                                req.allow();
-                                true
-                            } else {
-                                false
-                            }
-                        });
-
                         // WebKitGTK's built-in find-in-page grabs Ctrl/Ctrl+F at the
                         // GTK level — BELOW the webview's JS — so a JS capture-phase
                         // handler can't stop it, and it steals Ctrl+C/Ctrl+V (the
@@ -318,18 +302,7 @@ pub fn run() {
             commands::set_settings,
             commands::ollama_models,
             commands::verify_provider,
-            commands::save_recording,
-            commands::save_recording_raw,
-            commands::transcribe_partial,
             commands::check_whisper_model,
-            recorder::save_recording_path,
-            recorder::native_rec_discard,
-            recorder::native_rec_start,
-            recorder::native_rec_pause,
-            recorder::native_rec_resume,
-            recorder::native_rec_stop,
-            recorder::native_rec_cancel,
-            recorder::native_rec_level,
             commands::web_search,
             commands::add_memory,
             commands::list_memory,

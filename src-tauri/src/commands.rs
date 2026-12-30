@@ -3430,7 +3430,7 @@ pub fn secret_storage_is_keychain() -> bool {
     crate::secrets::available()
 }
 
-// ---- lecture recording + Whisper transcription -----------------------
+// ---- Whisper transcription -----------------------
 
 /// Transcribe an audio file with a local Whisper CLI if one is installed
 /// (openai-whisper `whisper`, or whisper.cpp `whisper-cli`/`main`). Returns
@@ -3738,21 +3738,6 @@ pub fn list_folder_sources(dir: String) -> Result<Vec<FolderFile>> {
     Ok(out)
 }
 
-/// Restrict a client-supplied audio extension to known containers so it can't
-/// smuggle path separators or oddities into the recordings filename.
-fn sanitize_ext(ext: Option<&str>) -> &'static str {
-    match ext.map(|e| e.trim().to_ascii_lowercase()).as_deref() {
-        Some("wav") => "wav",
-        Some("ogg") => "ogg",
-        Some("mp3") => "mp3",
-        Some("m4a") => "m4a",
-        Some("mp4") => "mp4",
-        Some("flac") => "flac",
-        Some("opus") => "opus",
-        _ => "webm",
-    }
-}
-
 fn transcribe(
     file: &Path,
     data_dir: &Path,
@@ -3889,7 +3874,7 @@ fn transcribe(
                     Ok(o) => {
                         ffmpeg_problem = Some(format!(
                             "ffmpeg couldn't read the recording ({}) — the file may be \
-                             corrupt or empty; try re-recording",
+                             corrupt or empty",
                             last_line(&String::from_utf8_lossy(&o.stderr))
                         ));
                         file.to_path_buf()
@@ -3924,7 +3909,7 @@ fn transcribe(
                         format!(
                             "couldn't decode the recording — {}",
                             ffmpeg_problem.unwrap_or_else(|| {
-                                "the transcoded audio was still unreadable; try re-recording"
+                                "the transcoded audio was still unreadable"
                                     .to_string()
                             })
                         )
@@ -3948,7 +3933,7 @@ fn transcribe(
         Some(format!(
             "Couldn't transcribe — {setup_detail}. You can instead point Cortex at a homelab \
              Whisper server in Settings → Integrations, or install `openai-whisper` / whisper.cpp \
-             manually, then re-record."
+             manually, then re-ingest."
         )),
     )
 }
@@ -4441,143 +4426,6 @@ fn faster_whisper_python(
     }
 }
 
-/// Transcribe a short rolling audio buffer for the live-recording transcript
-/// pane. Writes the bytes to a temp `.webm`, runs the same local Whisper helper
-/// `save_recording` uses, deletes the temp file, and returns the text. When no
-/// transcriber is installed this returns an empty string (the frontend shows an
-/// install note) rather than hard-erroring.
-#[tauri::command]
-pub async fn transcribe_partial(app: AppHandle, audio: Vec<u8>, ext: Option<String>) -> Result<String> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<String> {
-    if audio.is_empty() {
-        return Ok(String::new()); // nothing captured yet — not an error mid-recording
-    }
-    // Prefer the app data dir's recordings folder; fall back to the OS temp dir.
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map(|d| d.join("recordings"))
-        .unwrap_or_else(|_| std::env::temp_dir());
-    std::fs::create_dir_all(&dir)?;
-    let ext = sanitize_ext(ext.as_deref());
-    let file = dir.join(format!("partial-{}.{ext}", crate::db::new_id()));
-    std::fs::write(&file, &audio)?;
-
-    let remote = whisper_remote(&app.state::<AppState>());
-    let (transcript, _warning) = transcribe(&file, &app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir()), false, remote.as_ref(), &whisper_model(&app.state::<AppState>()));
-    let _ = std::fs::remove_file(&file);
-    Ok(transcript)
-    })
-    .await
-    .map_err(|e| Error::Other(format!("background task failed: {e}")))?
-}
-
-/// Save a captured lecture recording: write the audio, create an audio source
-/// (status `ingesting`), queue it for BACKGROUND transcription and return
-/// immediately — the asr worker transcribes (homelab/cloud/local per Settings →
-/// Transcription), chunks + embeds, then flips the source to `ready` and fires
-/// a notification. The UI never blocks on Whisper again.
-#[tauri::command]
-pub async fn save_recording(
-    app: AppHandle,
-    subject_id: String,
-    topic_id: Option<String>,
-    name: String,
-    audio: Vec<u8>,
-    ext: Option<String>,
-    diarize: Option<bool>,
-) -> Result<IngestResult> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<IngestResult> {
-        save_recording_impl(&app, &subject_id, topic_id.as_deref(), &name, &audio, ext.as_deref(), diarize)
-    })
-    .await
-    .map_err(|e| Error::Other(format!("background task failed: {e}")))?
-}
-
-/// Raw-body variant of `save_recording`: the audio arrives as the invoke's RAW
-/// byte body (metadata in headers) instead of a JSON number[] — an hour-long
-/// recording is ~100MB, and JSON-serializing that many boxed numbers through
-/// the IPC bridge took tens of seconds (and could OOM the webview); the raw
-/// path moves the same bytes in milliseconds. Android's webview can't deliver
-/// raw bodies, so Tauri silently falls back to the JSON path there — handle
-/// both body shapes.
-#[tauri::command]
-pub fn save_recording_raw(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<IngestResult> {
-    let header = |name: &str| -> Option<String> {
-        request
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(|v| {
-                percent_encoding::percent_decode_str(v)
-                    .decode_utf8_lossy()
-                    .into_owned()
-            })
-            .filter(|v| !v.is_empty())
-    };
-    let subject_id = header("x-subject-id")
-        .ok_or_else(|| Error::Other("missing x-subject-id header".into()))?;
-    let topic_id = header("x-topic-id");
-    let name = header("x-name").unwrap_or_else(|| "Untitled recording".into());
-    let ext = header("x-ext");
-    let diarize = header("x-diarize").map(|v| v == "true");
-    let audio: std::borrow::Cow<'_, [u8]> = match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => std::borrow::Cow::Borrowed(bytes.as_slice()),
-        // Android fallback: the bytes arrive JSON-encoded after all.
-        tauri::ipc::InvokeBody::Json(v) => std::borrow::Cow::Owned(
-            serde_json::from_value::<Vec<u8>>(v.clone())
-                .map_err(|e| Error::Other(format!("unreadable audio body: {e}")))?,
-        ),
-    };
-    save_recording_impl(&app, &subject_id, topic_id.as_deref(), &name, &audio, ext.as_deref(), diarize)
-}
-
-fn save_recording_impl(
-    app: &AppHandle,
-    subject_id: &str,
-    topic_id: Option<&str>,
-    name: &str,
-    audio: &[u8],
-    ext: Option<&str>,
-    diarize: Option<bool>,
-) -> Result<IngestResult> {
-    if audio.is_empty() {
-        return Err(Error::Other(
-            "the recording is empty — the microphone produced no audio (check the \
-             input device in your system sound settings), so there is nothing to save"
-                .into(),
-        ));
-    }
-    let state = app.state::<AppState>();
-    // 1. persist the audio file (keep the real container as the extension)
-    let dir = app.path().app_data_dir().map_err(|e| Error::Other(e.to_string()))?.join("recordings");
-    std::fs::create_dir_all(&dir)?;
-    let ext = sanitize_ext(ext);
-    let file = dir.join(format!("{}.{ext}", crate::db::new_id()));
-    std::fs::write(&file, audio)?;
-
-    // 2. create the source row and hand it to the background transcriber
-    let source = {
-        let c = state.db.lock().unwrap();
-        let source_id = repo::insert_source(
-            &c,
-            subject_id,
-            topic_id,
-            name,
-            "audio",
-            file.to_str(),
-        )?;
-        if let Some(p) = file.to_str() {
-            repo::set_stored_path(&c, &source_id, p)?;
-        }
-        repo::set_source_diarize(&c, &source_id, diarize)?;
-        repo::get_source(&c, &source_id)?
-    };
-    emit_progress(app, &source.id, "queued", "queued for transcription", 10);
-    crate::asr::enqueue(app, source.id.clone());
-    Ok(IngestResult { source, chunk_count: 0, chars: 0, warning: None })
-}
-
 /// The background transcription job (runs on the asr worker thread): transcribe
 /// the source's stored audio wherever Settings → Transcription points, then
 /// chunk + embed + finalize, streaming `ingest:progress` and notifying on
@@ -4610,7 +4458,7 @@ pub(crate) fn run_transcription_job(app: &AppHandle, source_id: &str) {
     emit_progress(app, source_id, "parsing", "transcribing audio (Whisper)", 25);
     let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
     let mut remote = whisper_remote(&state);
-    // The save screen's per-recording "multiple people speaking" choice beats
+    // The source's saved per-recording "multiple people speaking" choice beats
     // the app default (None = follow it).
     if let (Some(rw), Some(d)) = (remote.as_mut(), src.diarize) {
         rw.diarize = d;
@@ -4630,7 +4478,7 @@ pub(crate) fn run_transcription_job(app: &AppHandle, source_id: &str) {
             app,
             source_id,
             &src.subject_id,
-            "Recording saved without transcript",
+            "Audio saved without transcript",
             warning.as_deref().unwrap_or("Whisper recognised no speech in the audio."),
         );
         return;
@@ -4713,7 +4561,7 @@ fn notify(app: &AppHandle, source_id: &str, subject_id: &str, title: &str, body:
 
 /// Background auto-summary of a transcribed lecture → a note ("Summary — <name>")
 /// under the same subject/topic. Best-effort: no model configured, offline mode,
-/// or an LLM error just logs — the recording itself already saved fine.
+/// or an LLM error just logs — the audio itself already saved fine.
 fn spawn_lecture_summary(
     app: AppHandle,
     subject_id: String,

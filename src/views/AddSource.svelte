@@ -7,7 +7,7 @@
   import Picker from "../components/Picker.svelte";
 
   // Current input method selected
-  let method = $state<"upload" | "url" | "text" | "record" | "photo" | null>(null);
+  let method = $state<"upload" | "url" | "text" | "photo" | null>(null);
   // User-entered URL or text body
   let value = $state("");
   // Title for text pastes
@@ -17,11 +17,8 @@
     { id: "upload" as const, ico: "doc",    t: "Upload Files",   d: "PDF · PPTX · DOCX · TXT · MD", k: "u" },
     { id: "url"    as const, ico: "search", t: "Paste URL",       d: "web page · YouTube",            k: "p" },
     { id: "text"   as const, ico: "doc",    t: "Paste Text",      d: "markdown · plain text",         k: "t" },
-    { id: "record" as const, ico: "record", t: "Record Lecture",  d: "live audio + transcript",       k: "r" },
     { id: "photo"  as const, ico: "grid",   t: "Snap Photo",      d: "OCR a whiteboard / page",       k: "o" },
   ] as const;
-  // Recording is available on mobile again: it captures audio and transcribes via the
-  // homelab Whisper endpoint (remote-first). MobileShell mounts the Recorder view.
   const methods = allMethods;
 
   // Subject + topic selectors, seeded ONCE from the per-topic "+" token
@@ -219,19 +216,17 @@
     if (method === "upload") beginUpload();
     else if (method === "url") beginUrl();
     else if (method === "text") beginText();
-    else if (method === "record") app.setView("recorder");
     else if (method === "photo") beginPhoto();
   }
 
   function selectMethod(id: typeof methods[number]["id"]) {
     method = id;
     value = "";
-    if (id === "record") app.setView("recorder");
   }
 
   // Claim the keyboard while this view is open so the method mnemonics
-  // (u/p/t/r/o) work and don't collide with the global single-key shortcuts
-  // (t = cycle theme, r = recorder). Esc back-nav still works (handled before
+  // (u/p/t/o) work and don't collide with the global single-key shortcuts
+  // (t = cycle theme). Esc back-nav still works (handled before
   // the view-keys guard in App.svelte). Typing in an input is left alone.
   $effect(() => {
     (window as any).__cortexViewKeys = true;
@@ -404,11 +399,6 @@
             <span class="mono">Click to browse for an image</span>
             <span class="mono faint">PNG · JPG · WebP — OCR'd to text</span>
           </div>
-        {:else if method === "record"}
-          <div class="addsrc-empty">
-            <Icon name="record" size={26} color="var(--accent)" />
-            <p class="mono faint">Opening the lecture recorder…</p>
-          </div>
         {/if}
       </div>
 
@@ -426,10 +416,6 @@
         {:else if method === "photo"}
           <button class="btn btn--primary" disabled={!selectedSubject} onclick={beginPhoto}>
             Pick image <Icon name="arrowR" size={13} />
-          </button>
-        {:else if method === "record"}
-          <button class="btn btn--primary" disabled={!selectedSubject} onclick={() => app.setView("recorder")}>
-            Open recorder <Icon name="arrowR" size={13} />
           </button>
         {:else}
           <button class="btn btn--primary" disabled onclick={handleBegin}>

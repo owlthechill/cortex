@@ -621,13 +621,6 @@ a { color: inherit; }
 }
 .statusbar .sb-seg .sb-key { color: var(--fg-faint); }
 .statusbar .sb-spacer { flex: 1; }
-.statusbar .sb-rec { color: var(--err); }
-.statusbar .sb-rec .rec-dot {
-  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--err); margin-right: 6px;
-  animation: recpulse 1.4s steps(1) infinite;
-}
-@keyframes recpulse { 0%,50% { opacity: 1; } 51%,100% { opacity: 0.25; } }
 
 /* ============================================================
    TOAST

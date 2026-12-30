@@ -21,7 +21,6 @@
   import SubjectPanel from "./components/SubjectPanel.svelte";
   import PomodoroPanel from "./components/PomodoroPanel.svelte";
   import LiveActivity from "./components/LiveActivity.svelte";
-  import RecordingActivity from "./components/RecordingActivity.svelte";
   import { keybinds } from "./lib/keybinds.svelte";
   import { isMobile } from "./lib/platform";
   import MobileShell from "./shell/MobileShell.svelte";
@@ -35,19 +34,16 @@
   import NotesView from "./views/NotesView.svelte";
   import Onboarding from "./views/Onboarding.svelte";
 
-  // The three heaviest views (Settings 70KB, Recorder 32KB, Calendar 31KB) are
+  // The two heaviest views (Settings 70KB, Calendar 31KB) are
   // code-split out of the startup bundle and loaded on first visit. They're
   // prefetched right after init settles, so by the time a human can navigate
   // there the chunk is already resolved — no flash, just a faster cold start.
   let SettingsView = $state<any>(null);
-  let RecorderView = $state<any>(null);
   let CalendarViewC = $state<any>(null);
   let AnalyticsViewC = $state<any>(null);
   let ExamViewC = $state<any>(null);
   const loadSettings = () =>
     SettingsView ?? import("./views/Settings.svelte").then((m) => (SettingsView = m.default));
-  const loadRecorder = () =>
-    RecorderView ?? import("./views/Recorder.svelte").then((m) => (RecorderView = m.default));
   const loadCalendar = () =>
     CalendarViewC ?? import("./views/CalendarView.svelte").then((m) => (CalendarViewC = m.default));
   const loadAnalytics = () =>
@@ -56,7 +52,6 @@
     ExamViewC ?? import("./views/ExamView.svelte").then((m) => (ExamViewC = m.default));
   $effect(() => {
     if (app.view === "settings") void loadSettings();
-    else if (app.view === "recorder") void loadRecorder();
     else if (app.view === "calendar") void loadCalendar();
     else if (app.view === "analytics") void loadAnalytics();
     else if (app.view === "exam") void loadExam();
@@ -72,7 +67,6 @@
     app.init();
     const prefetch = setTimeout(() => {
       void loadSettings();
-      void loadRecorder();
       void loadCalendar();
       void loadAnalytics();
       void loadExam();
@@ -271,7 +265,6 @@
       if (e.key === (k.toggleChat || "c")) { app.toggleChat(); return; }
       if (e.key === k.toggleSidebar) { app.toggleSidebar(); return; }
       if (e.key === k.newSubject) { e.preventDefault(); app.setView("add-subject"); return; }
-      if (e.key === k.recorder) { app.setView("recorder"); return; }
       if (e.key === k.cycleTheme) { app.cycleTheme(); return; }
       if (e.key === k.music) { app.musicOpen = true; return; }
       if (e.key === k.insert) {
@@ -345,8 +338,6 @@
           <AddSource />
         {:else if app.view === "add-subject"}
           <AddSubject />
-        {:else if app.view === "recorder"}
-          {#if RecorderView}{@const Recorder = RecorderView}<Recorder />{/if}
         {:else if app.view === "gen-material"}
           <GenerateMaterial />
         {:else if app.view === "notes"}
@@ -407,7 +398,6 @@
     <SubjectPanel />
     <PomodoroPanel />
     <LiveActivity />
-    <RecordingActivity />
     <ContextMenu />
     <ToastStack />
   </div>
