@@ -19,7 +19,6 @@
     "dialog:default",
     "dialog:allow-open",
     "dialog:allow-save",
-    "notification:default",
-    "process:default"
+    "notification:default"
   ]
 }

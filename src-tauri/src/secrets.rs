@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 /// Keychain service name (the bundle identifier); the entry name is the settings key.
-const SERVICE: &str = "study.cortex.app";
+const SERVICE: &str = "study.owlthechill.cortex";
 
 /// Settings keys that hold secrets.
 pub const KEYS: &[&str] = &[
@@ -231,6 +231,12 @@ fn write(key: &str, value: &str) -> keyring_core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_matches_the_bundle_identifier() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], SERVICE);
+    }
     use crate::db::AppState;
     use crate::repo;
 
@@ -295,7 +301,7 @@ mod tests {
     #[ignore]
     fn real_keychain_roundtrip() {
         platform_store().expect("platform store");
-        let e = keyring_core::Entry::new("study.cortex.app.selftest", "probe").unwrap();
+        let e = keyring_core::Entry::new("study.owlthechill.cortex.selftest", "probe").unwrap();
         e.set_password("roundtrip-ok").unwrap();
         assert_eq!(e.get_password().unwrap(), "roundtrip-ok");
         e.delete_credential().unwrap();

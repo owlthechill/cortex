@@ -46,22 +46,18 @@ fn show_main_window(app: &tauri::AppHandle) {
 pub fn run() {
     let mut builder = tauri::Builder::default();
     // Desktop-only plugins. Single-instance (a second launch reveals/focuses the
-    // existing window instead of spawning another process) and the auto-updater
-    // don't exist on mobile, where the OS / app store handle those. Gated so the
-    // iOS/Android build links without them.
+    // existing window instead of spawning another process) doesn't exist on mobile,
+    // where the OS handles that. Gated so the iOS/Android build links without it.
     #[cfg(desktop)]
     {
-        builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-                show_main_window(app);
-            }))
-            .plugin(tauri_plugin_updater::Builder::new().build());
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main_window(app);
+        }));
     }
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_process::init())
         // Moodle SSO callback: the launch flow redirects to cortexmoodle://token=…
         // This handler receives the RAW callback URI (so the base64 token isn't
         // corrupted by URL normalization) and hands it to the moodle module.
@@ -423,7 +419,6 @@ pub fn run() {
             commands::retag_calendar_events,
             commands::dependency_status,
             commands::install_dependencies,
-            commands::install_kind,
             commands::list_folder_sources,
             // notes
             notes::create_note,

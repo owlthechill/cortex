@@ -352,7 +352,7 @@ jobs:
           SHA=$(gh api "repos/$REPO/contents/apps.json" --jq '.sha')
           gh api "repos/$REPO/contents/apps.json" --jq '.content' | base64 -d > /tmp/apps.json
           jq --arg v "$VER" --arg d "$DATE" --arg u "$DLURL" --argjson s "$SIZE" \
-            '(.apps[] | select(.bundleIdentifier=="study.cortex.app").versions) |= ([{version:$v,date:$d,downloadURL:$u,size:$s,localizedDescription:"Latest CI sideload build."}] + map(select(.version != $v)))[0:10]' \
+            '(.apps[] | select(.bundleIdentifier=="study.owlthechill.cortex").versions) |= ([{version:$v,date:$d,downloadURL:$u,size:$s,localizedDescription:"Latest CI sideload build."}] + map(select(.version != $v)))[0:10]' \
             /tmp/apps.json > /tmp/apps.new.json && mv /tmp/apps.new.json /tmp/apps.json
           B64=$(base64 -i /tmp/apps.json | tr -d '\n')
           gh api "repos/$REPO/contents/apps.json" -X PUT -f message="cortex: sideload v$VER" -f content="$B64" -f sha="$SHA" >/dev/null \
@@ -480,7 +480,7 @@ jobs:
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
         run: |
           if [ -z "$IOS_PROVISIONING_PROFILE_BASE64" ]; then
-            echo "::error::IOS_PROVISIONING_PROFILE_BASE64 is not set. Add a base64-encoded .mobileprovision for study.cortex.app (Apple Developer → Profiles)."
+            echo "::error::IOS_PROVISIONING_PROFILE_BASE64 is not set. Add a base64-encoded .mobileprovision for study.owlthechill.cortex (Apple Developer → Profiles)."
             exit 1
           fi
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
@@ -654,7 +654,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :signingStyle string manual" "$PL"
           /usr/libexec/PlistBuddy -c "Add :signingCertificate string Apple Distribution" "$PL"
           /usr/libexec/PlistBuddy -c "Add :provisioningProfiles dict" "$PL"
-          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:study.cortex.app string $PROFILE_NAME" "$PL"
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:study.owlthechill.cortex string $PROFILE_NAME" "$PL"
           /usr/libexec/PlistBuddy -c "Add :uploadSymbols bool true" "$PL"
           echo "--- ExportOptions.plist ---"; cat "$PL"; echo
           OUT=src-tauri/gen/apple/build/ipa

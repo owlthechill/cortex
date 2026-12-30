@@ -206,10 +206,6 @@ jobs:
           APPLE_ID: ${{ steps.signcert.outputs.ok == 'true' && secrets.APPLE_ID || '' }}
           APPLE_PASSWORD: ${{ steps.signcert.outputs.ok == 'true' && secrets.APPLE_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ steps.signcert.outputs.ok == 'true' && secrets.APPLE_TEAM_ID || '' }}
-          # Auto-updater artifact signing (minisign). When set, tauri-action also
-          # generates + uploads latest.json for the updater endpoint.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || format('v{0}', github.run_number) }}
           releaseName: "Cortex ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || github.run_number }}"

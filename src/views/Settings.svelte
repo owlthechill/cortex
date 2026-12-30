@@ -2660,17 +2660,6 @@ Notes: {about}</pre>
           </div>
           <div class="set-row">
             <div class="set-row-l">
-              <div class="set-row-t">Updates</div>
-              <div class="set-row-d">Check GitHub for a newer release and install it.</div>
-            </div>
-            <div class="set-row-r">
-              <button class="btn" onclick={() => app.checkForUpdates()} disabled={app.updateChecking}>
-                <Icon name="refresh" size={12} /> {app.updateChecking ? "Checking…" : "Check for updates"}
-              </button>
-            </div>
-          </div>
-          <div class="set-row">
-            <div class="set-row-l">
               <div class="set-row-t">Support Cortex</div>
               <div class="set-row-d">Cortex is built by one student. If it saves you time, a coffee keeps the updates coming.</div>
             </div>
