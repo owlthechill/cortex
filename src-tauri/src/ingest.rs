@@ -92,13 +92,7 @@ pub fn parse(kind: &str, input: &AddSourceInput) -> Result<(String, Option<Strin
                 .ok_or_else(|| Error::Other("epub source needs a file path".into()))?;
             epub_to_text(p)
         }
-        "yt" => {
-            let url = input
-                .url
-                .as_deref()
-                .ok_or_else(|| Error::Other("youtube source needs a url".into()))?;
-            youtube_to_text(url)
-        }
+        // "yt" is read by youtube.rs, which needs settings and the app data folder.
         // Enriched at the command layer: audio → Whisper, image → vision OCR.
         "audio" | "image" => Ok((String::new(), None)),
         other => Err(Error::Unsupported(format!("unknown source kind: {other}"))),
@@ -206,7 +200,7 @@ fn resolve_url(base: &str, href: &str) -> String {
 }
 
 /// Decode the common named entities plus numeric (`&#8203;`) and hex (`&#x27;`) refs.
-fn decode_entities(s: &str) -> String {
+pub(crate) fn decode_entities(s: &str) -> String {
     let named = s
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
@@ -633,210 +627,6 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A `-env:UserInstallation` arg pointing at a throwaway profile inside `outdir`.
-/// Every headless conversion MUST use its own profile: otherwise a second
-/// concurrent soffice — another source ingesting, a pptx/docx preview rendering,
-/// or the user's own open LibreOffice — collides on the shared default profile
-/// lock and silently fails (exit 1, empty stderr, no output file). That lock
-/// collision is the real cause of "pptx/docx upload is broken / produced no
-/// output". An isolated profile per call removes the contention entirely.
-/// Fetch a YouTube transcript via yt-dlp (subtitles → text). Uses yt-dlp if it's
-/// on PATH; otherwise returns an actionable error. Prefers manual subs, falls
-/// back to auto-generated captions.
-fn youtube_to_text(url: &str) -> Result<(String, Option<String>)> {
-    use std::process::Command;
-    // No yt-dlp (e.g. on mobile)? Fall back to a pure-HTTP caption fetch — no binary.
-    let Some(bin) = tool("yt-dlp") else {
-        return youtube_via_http(url);
-    };
-    let dir = std::env::temp_dir().join(format!("cortex-yt-{}", crate::db::new_id()));
-    std::fs::create_dir_all(&dir)?;
-    let out_tmpl = dir.join("%(id)s.%(ext)s");
-    let out = Command::new(&bin)
-        .args([
-            "--skip-download",
-            "--write-subs",
-            "--write-auto-subs",
-            "--sub-langs",
-            "en.*,en",
-            "--sub-format",
-            "vtt",
-            "--no-playlist",
-            "-o",
-        ])
-        .arg(&out_tmpl)
-        .arg(url)
-        .output();
-    let res: Result<(String, Option<String>)> = match out {
-        Ok(o) if o.status.success() => {
-            let vtt = std::fs::read_dir(&dir)?
-                .flatten()
-                .map(|e| e.path())
-                .find(|p| p.extension().and_then(|x| x.to_str()) == Some("vtt"));
-            match vtt {
-                Some(p) => {
-                    let text = vtt_to_text(&std::fs::read_to_string(&p)?);
-                    if text.trim().is_empty() {
-                        Err(Error::Other("the video's transcript was empty".into()))
-                    } else {
-                        Ok((text, None))
-                    }
-                }
-                None => Err(Error::Other(
-                    "no English captions are available for this video".into(),
-                )),
-            }
-        }
-        Ok(o) => Err(Error::Other(format!(
-            "yt-dlp failed: {}",
-            String::from_utf8_lossy(&o.stderr).trim().chars().take(200).collect::<String>()
-        ))),
-        Err(e) => Err(Error::Other(format!("yt-dlp not runnable: {e}"))),
-    };
-    let _ = std::fs::remove_dir_all(&dir);
-    res
-}
-
-/// Pure-HTTP YouTube transcript fetch (no yt-dlp): pull the watch page, find a
-/// caption track URL in the player response, fetch the timedtext, strip to prose.
-/// Best-effort (YouTube can change this) — used as the mobile/binary-less fallback.
-fn youtube_via_http(url: &str) -> Result<(String, Option<String>)> {
-    let client = crate::commands::http_client(30);
-    let html = client
-        .get(url)
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .send()?
-        .text()?;
-    let tracks = regex::Regex::new(r#""captionTracks":(\[.*?\])"#)
-        .unwrap()
-        .captures(&html)
-        .map(|c| c[1].to_string())
-        .ok_or_else(|| Error::Other("no captions are available for this video".into()))?;
-    let burl_re = regex::Regex::new(r#""baseUrl":"(.*?)""#).unwrap();
-    let lang_re = regex::Regex::new(r#""languageCode":"(.*?)""#).unwrap();
-    // Prefer an English track; otherwise take the first.
-    let mut chosen: Option<String> = None;
-    for chunk in tracks.split("},{") {
-        let Some(burl) = burl_re.captures(chunk).map(|c| c[1].to_string()) else { continue };
-        let lang = lang_re.captures(chunk).map(|c| c[1].to_string()).unwrap_or_default();
-        if lang.starts_with("en") {
-            chosen = Some(burl);
-            break;
-        }
-        chosen.get_or_insert(burl);
-    }
-    let base = chosen
-        .ok_or_else(|| Error::Other("no caption track URL found".into()))?
-        .replace("\\u0026", "&")
-        .replace("\\/", "/");
-    let xml = client.get(&base).send()?.text()?;
-    let text = timedtext_to_text(&xml);
-    if text.trim().is_empty() {
-        Err(Error::Other("the video's transcript was empty".into()))
-    } else {
-        Ok((text, None))
-    }
-}
-
-/// Join captions into lines of about 30 seconds, each marked with its start time.
-fn timed_paragraphs(cues: Vec<(u64, String)>) -> String {
-    let mut out = String::new();
-    let mut began = 0;
-    for (start, text) in cues {
-        if out.is_empty() || start >= began + 30 {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            began = start;
-            out.push_str(&format!("[{}]", clock(start)));
-        }
-        out.push(' ');
-        out.push_str(&text);
-    }
-    out
-}
-
-/// Seconds as `m:ss`, or `h:mm:ss` from one hour up.
-fn clock(secs: u64) -> String {
-    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
-/// Strip YouTube timedtext XML (`<text start=… dur=…>…</text>`) to timed lines.
-fn timedtext_to_text(xml: &str) -> String {
-    let text_re = regex::Regex::new(r"(?s)<text([^>]*)>(.*?)</text>").unwrap();
-    let start_re = regex::Regex::new(r#"start="([0-9.]+)""#).unwrap();
-    let tag_re = regex::Regex::new(r"<[^>]+>").unwrap();
-    let mut cues = Vec::new();
-    let mut start = 0;
-    for c in text_re.captures_iter(xml) {
-        if let Some(secs) = start_re.captures(&c[1]).and_then(|m| m[1].parse::<f64>().ok()) {
-            start = secs as u64;
-        }
-        let inner = tag_re.replace_all(&c[2], " ").into_owned();
-        let t = decode_entities(&inner)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if !t.is_empty() {
-            cues.push((start, t));
-        }
-    }
-    timed_paragraphs(cues)
-}
-
-/// Start of a WebVTT cue line (`00:12:30.000 --> …`) in seconds.
-fn vtt_start(line: &str) -> Option<u64> {
-    let start = line.split_once("-->")?.0.trim().split('.').next()?;
-    start
-        .split(':')
-        .try_fold(0, |total, part| Some(total * 60 + part.parse::<u64>().ok()?))
-}
-
-/// Strip a WebVTT subtitle file to deduped, timed lines.
-fn vtt_to_text(vtt: &str) -> String {
-    let mut cues: Vec<(u64, String)> = Vec::new();
-    let mut start = 0;
-    for line in vtt.lines() {
-        let t = line.trim();
-        if let Some(secs) = vtt_start(t) {
-            start = secs;
-            continue;
-        }
-        if t.is_empty()
-            || t == "WEBVTT"
-            || t.starts_with("Kind:")
-            || t.starts_with("Language:")
-            || t.starts_with("NOTE")
-            || t.chars().all(|c| c.is_ascii_digit())
-        {
-            continue;
-        }
-        // Drop inline timing/style tags like <00:00:01.000> and <c>…</c>.
-        let mut cleaned = String::with_capacity(t.len());
-        let mut in_tag = false;
-        for c in t.chars() {
-            match c {
-                '<' => in_tag = true,
-                '>' => in_tag = false,
-                _ if !in_tag => cleaned.push(c),
-                _ => {}
-            }
-        }
-        let cleaned = cleaned.trim().to_string();
-        // Auto-captions roll the same line repeatedly — drop consecutive repeats.
-        if cleaned.is_empty() || cues.last().is_some_and(|(_, last)| *last == cleaned) {
-            continue;
-        }
-        cues.push((start, cleaned));
-    }
-    timed_paragraphs(cues)
-}
-
 /// MIME type for an image source path (for OCR data URLs).
 pub fn image_mime(path: &str) -> &'static str {
     match Path::new(path)
@@ -891,6 +681,13 @@ pub fn pdf_page_images(path: &str, max_pages: usize) -> Result<Vec<Vec<u8>>> {
     result
 }
 
+/// A `-env:UserInstallation` arg pointing at a throwaway profile inside `outdir`.
+/// Every headless conversion MUST use its own profile: otherwise a second
+/// concurrent soffice — another source ingesting, a pptx/docx preview rendering,
+/// or the user's own open LibreOffice — collides on the shared default profile
+/// lock and silently fails (exit 1, empty stderr, no output file). That lock
+/// collision is the real cause of "pptx/docx upload is broken / produced no
+/// output". An isolated profile per call removes the contention entirely.
 fn lo_profile_arg(outdir: &Path) -> String {
     let profile = outdir.join("lo-profile");
     format!("-env:UserInstallation=file://{}", profile.to_string_lossy())
@@ -1087,16 +884,18 @@ pub fn chunk_source(kind: &str, text: &str) -> (Vec<String>, Vec<Option<String>>
             })
             .collect(),
         "yt" => {
-            let segments: Vec<(Option<String>, &str)> = text
+            let mut segments: Vec<(Option<String>, &str)> = text
                 .lines()
-                .map(|line| {
-                    let time = line
-                        .strip_prefix('[')
-                        .and_then(|l| l.split_once(']'))
-                        .map(|(t, _)| t.to_string());
-                    (time, line)
+                .rev()
+                .scan(None, |time, line| {
+                    // Read backwards, so that a chapter heading gets the time under it.
+                    if let Some((t, _)) = line.strip_prefix('[').and_then(|l| l.split_once(']')) {
+                        *time = Some(t.to_string());
+                    }
+                    Some((time.clone(), line))
                 })
                 .collect();
+            segments.reverse();
             chunk_segments(&segments, TARGET, OVERLAP)
         }
         _ => chunk_segments(&[(None, text)], TARGET, OVERLAP),
@@ -1142,21 +941,11 @@ mod tests {
     #[test]
     fn video_chunks_start_at_their_first_new_line() {
         let line = "word ".repeat(200);
-        let text = format!("[0:00] {line}\n[12:30] {line}\n[1:02:03] {line}");
+        let text = format!("== Intro ==\n[0:00] {line}\n[12:30] {line}\n[1:02:03] {line}");
         let (_, locs) = chunk_source("yt", &text);
         assert_eq!(locs[0].as_deref(), Some("0:00"));
         assert!(locs.contains(&Some("12:30".into())));
         assert_eq!(locs.last().unwrap().as_deref(), Some("1:02:03"));
-    }
-
-    #[test]
-    fn captions_keep_their_times() {
-        let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nhello\n\n\
-                   00:00:05.000 --> 00:00:07.000\nhello\nthere\n\n\
-                   01:02:03.500 --> 01:02:05.000 align:start\nlater";
-        assert_eq!(vtt_to_text(vtt), "[0:01] hello there\n[1:02:03] later");
-        let xml = r#"<text start="750.2" dur="2">a &amp; b</text><text start="790" dur="1">c</text>"#;
-        assert_eq!(timedtext_to_text(xml), "[12:30] a & b\n[13:10] c");
     }
 
     #[test]

@@ -27,6 +27,7 @@ mod review;
 mod secrets;
 mod sync;
 mod vector;
+mod youtube;
 
 use db::AppState;
 use tauri::Manager;

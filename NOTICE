@@ -13,3 +13,23 @@ Bundled fonts — SIL Open Font License, Version 1.1
                       (https://github.com/JetBrains/JetBrainsMono)
   - Newsreader      — Copyright 2019 The Newsreader Project Authors
                       (https://github.com/productiontype/Newsreader)
+
+------------------------------------------------------------------------------
+YouTube captions — src-tauri/src/youtube.rs is ported from yt-notes
+(Apache License, Version 2.0), Copyright 2026 the yt-notes authors.
+
+yt-notes is modelled on NoteWise:
+
+    NoteWise
+    Copyright 2026 whoisjayd (Jaydeep Solanki)
+    https://github.com/whoisjayd/notewise
+    Licensed under the Apache License, Version 2.0
+
+yt-notes was written after reading the source of NoteWise 2.1.0. It follows
+NoteWise's approach: captions from yt-dlp and youtube-transcript-api, transcripts
+split into parts along the chapters, notes saved part by part, no final document
+until every part is covered, timestamp links, and quizzes exported to Anki.
+
+The code and the prompts were written anew, and no NoteWise files are included.
+Neither is affiliated with or endorsed by NoteWise or its author. Please report
+problems with this port to this fork, not to the NoteWise project.

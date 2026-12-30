@@ -766,6 +766,38 @@ fn ingest_remote(state: &State<AppState>, path: &str) -> Result<Option<String>> 
     Ok(Some(text.replace('\x0c', "\n")))
 }
 
+/// For YouTube the warning is only a note on a good transcript, so it joins the
+/// header text. In the error column it would hide the transcript.
+fn split_note<'a>(kind: &str, meta: String, warning: Option<&'a str>) -> (String, Option<&'a str>) {
+    match warning {
+        Some(note) if kind == "yt" => (format!("{meta} · {note}"), None),
+        other => (meta, other),
+    }
+}
+
+/// Read a source's text. YouTube needs a setting, the app data folder and progress.
+fn parse_source(
+    app: &AppHandle,
+    id: &str,
+    kind: &str,
+    input: &AddSourceInput,
+) -> Result<(String, Option<String>)> {
+    if kind != "yt" {
+        return ingest::parse(kind, input);
+    }
+    let url = input.url.as_deref().ok_or_else(|| Error::Other("youtube source needs a url".into()))?;
+    let language = {
+        let state = app.state::<AppState>();
+        let c = state.db.lock().unwrap();
+        repo::get_setting(&c, "yt_language")?
+    };
+    let language = language.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or("en");
+    let data = app.path().app_data_dir().map_err(|e| Error::Other(e.to_string()))?;
+    crate::youtube::transcript(url, language, &crate::youtube::history_file(data), &|detail| {
+        emit_progress(app, id, "parsing", detail, 15)
+    })
+}
+
 /// Re-run ingestion for an EXISTING source in place: re-parse (re-OCR / re-
 /// transcribe), re-chunk, re-embed, replacing its old chunks. Used to retry a
 /// failed source or refresh one. Reuses the stored original file (or origin
@@ -820,7 +852,7 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
         }
 
         emit_progress(&app, &id, "parsing", "re-reading source", 15);
-        let (mut text, mut warning) = ingest::parse(&src.kind, &input)?;
+        let (mut text, mut warning) = parse_source(&app, &id, &src.kind, &input)?;
 
         // Same enrichment as add_source: OCR for images/scanned PDFs, Whisper for audio.
         let needs_ocr = src.kind == "image" || (src.kind == "pdf" && text.trim().is_empty());
@@ -887,7 +919,8 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
             } else {
                 format!("{chunk_count} chunks · {} chars", text.chars().count())
             };
-            repo::finalize_source(&c, &id, status, Some(&meta), Some(&text), warning.as_deref())?;
+            let (meta, error) = split_note(&src.kind, meta, warning.as_deref());
+            repo::finalize_source(&c, &id, status, Some(&meta), Some(&text), error)?;
         }
         auto_rename_source(&state, &id, &src.name, &text);
         emit_progress(&app, &id, "done", "re-ingested", 100);
@@ -1040,7 +1073,7 @@ pub async fn add_source(
     }
 
     // 2. parse (no lock — may hit network / libreoffice)
-    let parse_res = ingest::parse(&kind, &input);
+    let parse_res = parse_source(&app, &source_id, &kind, &input);
     let (text, warning) = match parse_res {
         Ok(v) => v,
         Err(e) => {
@@ -1192,14 +1225,8 @@ pub async fn add_source(
         } else {
             format!("{chunk_count} chunks · {chars} chars")
         };
-        repo::finalize_source(
-            &tx,
-            &source_id,
-            status,
-            Some(&meta),
-            Some(&text),
-            warning.as_deref(),
-        )?;
+        let (meta, error) = split_note(&kind, meta, warning.as_deref());
+        repo::finalize_source(&tx, &source_id, status, Some(&meta), Some(&text), error)?;
         tx.commit()?;
     }
 

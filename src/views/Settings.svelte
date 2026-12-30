@@ -354,6 +354,8 @@
   let searxState = $state<null | "testing" | "ok" | "fail">(null);
   let whisperState = $state<null | "testing" | "ok" | "fail">(null);
 
+  let ytLanguage = $state("");
+
   function saveWhisper() {
     api.setSetting("whisper_url", whisperUrl.trim()).catch(() => {});
   }
@@ -1035,6 +1037,7 @@
 
       // Local models + web search + remote whisper
       if (s.ollama_url)                    endpoint = s.ollama_url;
+      if (s.yt_language)                   ytLanguage = s.yt_language;
       if (s.searxng_url)                   searxng  = s.searxng_url;
       if (s.whisper_url)                   whisperUrl = s.whisper_url;
       if (s.whisper_model)                 whisperModel = s.whisper_model;
@@ -1921,6 +1924,25 @@ Notes: {about}</pre>
           <h1 class="set-title">Transcription, search & sync — your way</h1>
           <p class="set-sub">Everything works out of the box on this computer. Add a cloud API key for heavier lifting, or point Cortex at your own homelab (the <span class="mono">homelab/</span> docker compose) — nothing here is required.</p>
         </header>
+
+        <section class="set-group">
+          <div class="set-group-h">
+            <h3 class="set-group-t">YouTube captions</h3>
+            <p class="set-group-d">The language to ask for. Cortex takes another one when a video lacks it.</p>
+          </div>
+          <div class="set-card">
+            <div class="set-row stacked">
+              <input
+                class="input mono"
+                aria-label="YouTube caption language"
+                placeholder="en"
+                bind:value={ytLanguage}
+                onchange={() => api.setSetting("yt_language", ytLanguage.trim()).catch(() => {})}
+              />
+              <div class="set-row-d">A code such as <span class="mono">en</span>, <span class="mono">es</span> or <span class="mono">pt-BR</span>. To stay unblocked, Cortex reads at most 5 videos an hour and 15 a day.</div>
+            </div>
+          </div>
+        </section>
 
         <!-- ═══ TRANSCRIPTION — outcome-first: pick WHERE audio becomes text ═══ -->
         <section class="set-group">
