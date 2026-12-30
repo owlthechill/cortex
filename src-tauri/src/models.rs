@@ -343,7 +343,6 @@ pub struct Note {
 
 /// A calendar event or task. `kind` is "event" or "task"; reminders are an
 /// absolute epoch-ms timestamp the frontend polls (`check_reminders`).
-/// `google_id` exists for a later Google Calendar sync slice.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CalEvent {
     pub id: String,
@@ -359,7 +358,6 @@ pub struct CalEvent {
     pub done: bool,
     pub reminder_ms: Option<i64>,
     pub notified: bool,
-    pub google_id: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     /// Topic ids ticked off for this deadline's study checklist.

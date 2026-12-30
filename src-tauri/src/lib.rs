@@ -13,7 +13,6 @@ mod docling;
 mod embed;
 mod error;
 mod exam;
-mod google;
 mod homelab;
 mod ingest;
 mod livesync;
@@ -434,12 +433,6 @@ pub fn run() {
             exam::list_exams,
             exam::get_exam,
             exam::delete_exam,
-            // google calendar
-            google::google_status,
-            google::google_connect,
-            google::google_disconnect,
-            google::google_sync,
-            google::google_list_calendars,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Cortex")

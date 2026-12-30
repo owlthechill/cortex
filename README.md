@@ -237,7 +237,7 @@ src-tauri/src/
   ingest.rs                parse → chunk → embed → store pipeline
   repo.rs                  all SQLite access
   anki.rs   backup.rs       .apkg export · encrypted backups
-  google.rs  notes.rs       Google API helpers · notes
+  notes.rs                  notes
   calendar.rs  review.rs    deadlines/calendar · FSRS scheduling
   exam.rs  analytics.rs   timed exams + grading · study analytics
   mpv.rs                   background music playback

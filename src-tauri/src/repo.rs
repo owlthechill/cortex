@@ -1933,23 +1933,22 @@ fn map_event(r: &rusqlite::Row) -> rusqlite::Result<CalEvent> {
         done: r.get::<_, i64>(10)? != 0,
         reminder_ms: r.get(11)?,
         notified: r.get::<_, i64>(12)? != 0,
-        google_id: r.get(13)?,
-        tags: text_to_tags(r.get(16)?),
-        checklist: text_to_ids(r.get(17)?),
-        priority: r.get(18)?,
-        topic_ids: text_to_tags(r.get(19)?),
+        tags: text_to_tags(r.get(15)?),
+        checklist: text_to_ids(r.get(16)?),
+        priority: r.get(17)?,
+        topic_ids: text_to_tags(r.get(18)?),
         // status is NULL on rows from before the board existed — derive it from
         // the binary `done` flag so they appear in the right column.
-        status: r.get::<_, Option<String>>(20)?.unwrap_or_else(|| {
+        status: r.get::<_, Option<String>>(19)?.unwrap_or_else(|| {
             if r.get::<_, i64>(10).unwrap_or(0) != 0 { "done".into() } else { "todo".into() }
         }),
-        created_at: r.get(14)?,
-        updated_at: r.get(15)?,
+        created_at: r.get(13)?,
+        updated_at: r.get(14)?,
     })
 }
 
 const EVENT_COLS: &str = "id, subject_id, title, description, location, color, start_ms, end_ms, \
-    all_day, kind, done, reminder_ms, notified, google_id, created_at, updated_at, tags, checklist, \
+    all_day, kind, done, reminder_ms, notified, created_at, updated_at, tags, checklist, \
     priority, topic_ids, status";
 
 #[allow(clippy::too_many_arguments)]
@@ -2108,86 +2107,6 @@ pub fn mark_notified(conn: &Connection, id: &str) -> Result<()> {
     conn.execute(
         "UPDATE events SET notified=1, updated_at=?2 WHERE id=?1",
         params![id, now_ms()],
-    )?;
-    Ok(())
-}
-
-/// Insert or update an event keyed by its Google Calendar id (sync path).
-/// Provided ahead of the Google Calendar sync slice (no caller yet).
-#[allow(dead_code)]
-#[allow(clippy::too_many_arguments)]
-pub fn upsert_event_by_google_id(
-    conn: &Connection,
-    google_id: &str,
-    subject_id: Option<&str>,
-    title: &str,
-    description: Option<&str>,
-    location: Option<&str>,
-    color: Option<&str>,
-    start_ms: i64,
-    end_ms: Option<i64>,
-    all_day: bool,
-    kind: &str,
-    reminder_ms: Option<i64>,
-) -> Result<String> {
-    let ts = now_ms();
-    let existing: Option<String> = conn
-        .query_row(
-            "SELECT id FROM events WHERE google_id=?1",
-            params![google_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    match existing {
-        Some(id) => {
-            conn.execute(
-                "UPDATE events SET
-                    subject_id=?2, title=?3, description=?4, location=?5, color=?6,
-                    start_ms=?7, end_ms=?8, all_day=?9, kind=?10, reminder_ms=?11, updated_at=?12
-                 WHERE id=?1",
-                params![
-                    id, subject_id, title, description, location, color, start_ms, end_ms,
-                    all_day as i64, kind, reminder_ms, ts
-                ],
-            )?;
-            Ok(id)
-        }
-        None => {
-            // Don't resurrect an event the user deleted: if its google_id was
-            // tombstoned, skip re-pulling it.
-            let deleted: bool = conn
-                .query_row(
-                    "SELECT 1 FROM tombstones WHERE entity_table='google_event' AND entity_id=?1",
-                    params![google_id],
-                    |_| Ok(true),
-                )
-                .optional()?
-                .unwrap_or(false);
-            if deleted {
-                return Ok(String::new());
-            }
-            let id = new_id();
-            conn.execute(
-                "INSERT INTO events
-                    (id, subject_id, title, description, location, color, start_ms, end_ms,
-                     all_day, kind, done, reminder_ms, notified, google_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, 0, ?12, ?13, ?13)",
-                params![
-                    id, subject_id, title, description, location, color, start_ms, end_ms,
-                    all_day as i64, kind, reminder_ms, google_id, ts
-                ],
-            )?;
-            Ok(id)
-        }
-    }
-}
-
-/// Attach a Google Calendar event id to a local event after pushing it to
-/// Google (the sync path uses this to avoid re-creating already-synced events).
-pub fn set_event_google_id(conn: &Connection, id: &str, google_id: &str) -> Result<()> {
-    conn.execute(
-        "UPDATE events SET google_id=?2, updated_at=?3 WHERE id=?1",
-        params![id, google_id, now_ms()],
     )?;
     Ok(())
 }
@@ -3601,29 +3520,6 @@ mod tests {
         let subjects_before = count("SELECT COUNT(*) FROM subjects");
         seed_showcase(&c).unwrap();
         assert_eq!(count("SELECT COUNT(*) FROM subjects"), subjects_before);
-    }
-
-    #[test]
-    fn deleted_google_event_is_not_resurrected_on_repull() {
-        let st = AppState::in_memory().unwrap();
-        let c = st.db.lock().unwrap();
-        // First pull creates it.
-        let id = upsert_event_by_google_id(
-            &c, "gcal-123", None, "Lecture", None, None, None, 1_000, None, false, "event", None,
-        )
-        .unwrap();
-        assert!(!id.is_empty());
-        assert_eq!(list_events(&c, None, None, None).unwrap().len(), 1);
-        // User deletes it (writes the google_event tombstone via trigger).
-        delete_event(&c, &id).unwrap();
-        assert_eq!(list_events(&c, None, None, None).unwrap().len(), 0);
-        // Next Google pull must NOT bring it back.
-        let again = upsert_event_by_google_id(
-            &c, "gcal-123", None, "Lecture", None, None, None, 1_000, None, false, "event", None,
-        )
-        .unwrap();
-        assert!(again.is_empty(), "deleted google event should be skipped");
-        assert_eq!(list_events(&c, None, None, None).unwrap().len(), 0);
     }
 
     #[test]

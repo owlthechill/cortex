@@ -47,7 +47,6 @@
     { id: "appearance", label: "Appearance",    icon: "grid" },
     { id: "keybinds",   label: "Keybinds",      icon: "cmd" },
     { id: "homelab",    label: "Integrations",  icon: "globe" },
-    { id: "calendar",   label: "Google Calendar", icon: "globe" },
     { id: "audio",      label: "Audio",         icon: "music" },
     { id: "data",       label: "Data & privacy",icon: "doc" },
     { id: "about",      label: "About",         icon: "diamond" },
@@ -55,7 +54,7 @@
 
   // Mobile is a homelab-first portable view: drop the desktop-only Keybinds tab
   // and lead with Integrations (homelab). Desktop order/contents are unchanged.
-  const MOBILE_TABS = ["homelab", "keys", "models", "appearance", "calendar", "audio", "data", "profile", "about"];
+  const MOBILE_TABS = ["homelab", "keys", "models", "appearance", "audio", "data", "profile", "about"];
   const navTabs = isMobile
     ? MOBILE_TABS.map((id) => TABS.find((t) => t.id === id)).filter((t): t is (typeof TABS)[number] => !!t)
     : TABS;
@@ -622,13 +621,7 @@
     api.setSetting("searxng_url", searxng).catch(() => {});
   }
 
-  // ---- Google Calendar ----
-  let gClientId = $state("");
-  let gClientSecret = $state("");
-  let gStatus = $state<api.GoogleStatus | null>(null);
-  let gBusy = $state(false);
   $effect(() => {
-    if (tab === "calendar" && gStatus === null) loadGoogle();
     if (tab === "homelab" && depReport === null) loadDeps();
     if (tab === "data") loadArchived();
   });
@@ -665,71 +658,6 @@
       depInstalling = false;
     }
   }
-  let gCalendars = $state<api.GoogleCalendar[]>([]);
-  let gCalBusy = $state(false);
-  async function loadGoogle() {
-    try {
-      gClientId = (await api.getSetting("google_client_id")) ?? "";
-      gClientSecret = (await api.getSetting("google_client_secret")) ?? "";
-      gStatus = await api.googleStatus();
-      if (gStatus.connected) void loadGoogleCalendars();
-    } catch {
-      gStatus = { connected: false, email: null, configured: false };
-    }
-  }
-  async function loadGoogleCalendars() {
-    if (!gStatus?.connected) return;
-    gCalBusy = true;
-    try { gCalendars = await api.googleListCalendars(); }
-    catch (e) { app.pushToast({ kind: "error", title: "Couldn't list calendars", body: String(e) }); }
-    finally { gCalBusy = false; }
-  }
-  function toggleGoogleCal(id: string) {
-    gCalendars = gCalendars.map((c) => (c.id === id ? { ...c, selected: !c.selected } : c));
-    const csv = gCalendars.filter((c) => c.selected).map((c) => c.id).join(",");
-    api.setSettings({ google_pull_calendars: csv }).catch(() => {});
-  }
-  function saveGoogleCreds() {
-    api.setSettings({
-      google_client_id: gClientId.trim(),
-      google_client_secret: gClientSecret.trim(),
-    }).catch(() => {});
-  }
-  async function connectGoogle() {
-    gBusy = true;
-    try {
-      saveGoogleCreds();
-      gStatus = await api.googleConnect();
-      app.pushToast({ kind: "success", title: "Google Calendar connected", body: gStatus.email ?? undefined });
-      void loadGoogleCalendars();
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Connect failed", body: String(e) });
-    } finally {
-      gBusy = false;
-    }
-  }
-  async function syncGoogle() {
-    gBusy = true;
-    try {
-      const r = await api.googleSync();
-      await app.refresh();            // pulled events filed to subjects; colours updated
-      app.notifyEventsChanged();      // refresh the calendar view
-      app.pushToast({ kind: "success", title: "Calendar synced", body: `${r.pulled} pulled · ${r.pushed} pushed` });
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Sync failed", body: String(e) });
-    } finally {
-      gBusy = false;
-    }
-  }
-  async function disconnectGoogle() {
-    try {
-      gStatus = await api.googleDisconnect();
-      app.pushToast({ kind: "info", title: "Google disconnected" });
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Disconnect failed", body: String(e) });
-    }
-  }
-
   async function testSearxng() {
     if (!searxng.trim()) return;
     searxState = "testing";
@@ -2278,103 +2206,6 @@ Notes: {about}</pre>
         </section>
       </div>
 
-    <!-- ===== GOOGLE CALENDAR ===== -->
-    {:else if tab === "calendar"}
-      <div class="set-pane">
-        <header class="set-head">
-          <div class="eyebrow">Google Calendar</div>
-          <h1 class="set-title">Sync your calendar</h1>
-          <p class="set-sub">Two-way sync with Google Calendar. The native Cortex calendar works fully without this — connecting just mirrors events both ways.</p>
-        </header>
-
-        <section class="set-group">
-          <div class="set-group-h">
-            <h3 class="set-group-t">Status</h3>
-          </div>
-          <div class="set-card">
-            <div class="set-row">
-              <div class="set-row-l">
-                <div class="set-row-t">Connection</div>
-                <div class="set-row-d mono faint">
-                  {#if gStatus?.connected}
-                    Connected{gStatus.email ? " · " + gStatus.email : ""}
-                  {:else if gStatus?.configured}
-                    Credentials saved — not connected yet
-                  {:else}
-                    Not configured
-                  {/if}
-                </div>
-              </div>
-              <div class="set-row-r">
-                {#if gStatus?.connected}
-                  <div class="row-inline">
-                    <button class="btn" onclick={syncGoogle} disabled={gBusy}>
-                      <Icon name="refresh" size={12} /> Sync now
-                    </button>
-                    <button class="btn btn--danger" onclick={disconnectGoogle} disabled={gBusy}>Disconnect</button>
-                  </div>
-                {:else}
-                  <button class="btn btn--primary" onclick={connectGoogle} disabled={gBusy}>
-                    <Icon name="globe" size={12} /> {gBusy ? "Connecting…" : "Connect Google"}
-                  </button>
-                {/if}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {#if gStatus?.connected}
-          <section class="set-group">
-            <div class="set-group-h">
-              <h3 class="set-group-t">Calendars to sync</h3>
-              <p class="set-group-d">Pick which Google calendars to pull events from — tick your <strong>university / timetable</strong> calendar here so its classes, deadlines and exams land on the Cortex calendar.</p>
-            </div>
-            <div class="set-card">
-              {#if gCalBusy && gCalendars.length === 0}
-                <div class="set-row"><div class="set-row-d faint">Loading calendars…</div></div>
-              {:else if gCalendars.length === 0}
-                <div class="set-row">
-                  <div class="set-row-l"><div class="set-row-d faint">No calendars found.</div></div>
-                  <div class="set-row-r"><button class="btn btn--sm" onclick={loadGoogleCalendars}>Reload</button></div>
-                </div>
-              {:else}
-                {#each gCalendars as cal (cal.id)}
-                  <label class="gcal-row" class:on={cal.selected}>
-                    <input type="checkbox" checked={cal.selected} onchange={() => toggleGoogleCal(cal.id)} />
-                    <span class="gcal-swatch" style:background={cal.color || "var(--border-strong)"}></span>
-                    <span class="gcal-name">{cal.summary}</span>
-                    {#if cal.primary}<span class="gcal-tag mono">primary</span>{/if}
-                    {#if cal.selected}<span class="gcal-on mono">syncing</span>{/if}
-                  </label>
-                {/each}
-              {/if}
-            </div>
-          </section>
-        {/if}
-
-        <section class="set-group">
-          <div class="set-group-h">
-            <h3 class="set-group-t">Credentials</h3>
-            <p class="set-group-d">Create an OAuth client of type “Desktop app” in Google Cloud → APIs &amp; Services → Credentials, enable the Calendar API, then paste the ID and secret here.</p>
-          </div>
-          <div class="set-card">
-            <div class="set-row stacked">
-              <div class="set-row-l"><div class="set-row-t">Client ID</div></div>
-              <div class="set-row-r">
-                <input class="input mono" bind:value={gClientId} onblur={saveGoogleCreds} placeholder="…apps.googleusercontent.com" />
-              </div>
-            </div>
-            <div class="set-row stacked">
-              <div class="set-row-l"><div class="set-row-t">Client secret</div></div>
-              <div class="set-row-r">
-                <input class="input mono" type="password" bind:value={gClientSecret} onblur={saveGoogleCreds} placeholder="GOCSPX-…" />
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
-
-    <!-- ===== DATA & PRIVACY ===== -->
     {:else if tab === "data"}
       <div class="set-pane">
         <header class="set-head">

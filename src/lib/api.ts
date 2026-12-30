@@ -559,23 +559,6 @@ export interface VerifyResult { ok: boolean; detail: string }
 export const verifyProvider = (provider: string) =>
   invoke<VerifyResult>("verify_provider", { provider });
 
-// ---- Google Calendar (OAuth + sync) ----
-export interface GoogleStatus {
-  connected: boolean;
-  email: string | null;
-  configured: boolean;
-}
-export interface SyncResult {
-  pulled: number;
-  pushed: number;
-}
-export const googleStatus = () => invoke<GoogleStatus>("google_status");
-export const googleConnect = () => invoke<GoogleStatus>("google_connect");
-export const googleDisconnect = () => invoke<GoogleStatus>("google_disconnect");
-export const googleSync = () => invoke<SyncResult>("google_sync");
-export interface GoogleCalendar { id: string; summary: string; primary: boolean; selected: boolean; color: string }
-export const googleListCalendars = () => invoke<GoogleCalendar[]>("google_list_calendars");
-
 // ---- in-app reader browsing (inside Web search) ----
 export interface PageLink { href: string; text: string }
 export interface FetchedPage {
@@ -632,7 +615,6 @@ export interface CalEvent {
   done: boolean;
   reminder_ms: number | null;
   notified: boolean;
-  google_id: string | null;
   tags: string[];
   checklist: string[]; // ticked topic ids (deadline study checklist)
   priority: string | null; // assignment priority: low | med | high (null = normal)
