@@ -2640,7 +2640,8 @@ pub fn analytics_summary(conn: &Connection, days: i64) -> Result<AnalyticsSummar
     // Full-year daily series for the contributions heatmap (oldest → newest).
     let mut year_minutes = Vec::with_capacity(YEAR_DAYS as usize);
     for i in 0..YEAR_DAYS {
-        let day = local_day_str(year_since_ms + i * DAY_MS);
+        // Named from noon: after a clock change, midnight ± whole days is an hour off.
+        let day = local_day_str(year_since_ms + i * DAY_MS + DAY_MS / 2);
         let minutes = *minutes_by_day.get(&day).unwrap_or(&0);
         year_minutes.push(DayMinutes { day, minutes });
     }
@@ -2667,7 +2668,7 @@ pub fn analytics_summary(conn: &Connection, days: i64) -> Result<AnalyticsSummar
     let mut minutes_per_day = Vec::with_capacity(days as usize);
     let mut reviews_per_day = Vec::with_capacity(days as usize);
     for i in 0..days {
-        let day = local_day_str(since_ms + i * DAY_MS);
+        let day = local_day_str(since_ms + i * DAY_MS + DAY_MS / 2);
         let minutes = *minutes_by_day.get(&day).unwrap_or(&0);
         minutes_per_day.push(DayMinutes { day: day.clone(), minutes });
         let (reviews, correct) = *reviews_by_day.get(&day).unwrap_or(&(0, 0));
@@ -2680,7 +2681,7 @@ pub fn analytics_summary(conn: &Connection, days: i64) -> Result<AnalyticsSummar
     let mut streak = 0i64;
     let mut cursor = day_floor_ms(now_ms());
     loop {
-        let day = local_day_str(cursor);
+        let day = local_day_str(cursor + DAY_MS / 2);
         let had_work = *minutes_by_day.get(&day).unwrap_or(&0) > 0;
         let had_review = reviews_by_day.get(&day).map(|(n, _)| *n > 0).unwrap_or(false);
         if had_work || had_review {
@@ -2777,7 +2778,7 @@ pub fn analytics_summary(conn: &Connection, days: i64) -> Result<AnalyticsSummar
     }
     let mut due_forecast = Vec::with_capacity(7);
     for i in 0..7 {
-        let day = local_day_str(forecast_start + i * DAY_MS);
+        let day = local_day_str(forecast_start + i * DAY_MS + DAY_MS / 2);
         let due = *due_by_day.get(&day).unwrap_or(&0);
         due_forecast.push(DueDay { day, due });
     }
@@ -3128,7 +3129,7 @@ fn day_floor_ms(ms: i64) -> i64 {
         .with(|c| {
             let conn = c.borrow();
             conn.query_row(
-                "SELECT CAST(strftime('%s', date(?1/1000, 'unixepoch', 'localtime')) AS INTEGER) * 1000",
+                "SELECT CAST(strftime('%s', ?1/1000, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER) * 1000",
                 params![ms],
                 |r| r.get::<_, i64>(0),
             )
@@ -3683,6 +3684,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(scoped, 1);
+    }
+
+    #[test]
+    fn a_day_starts_at_local_midnight() {
+        let now = now_ms();
+        let start = day_floor_ms(now);
+        assert!(start <= now && now - start < DAY_MS + 60 * 60_000);
+        assert_eq!(local_day_str(start), local_day_str(now));
+        assert_ne!(local_day_str(start - 1), local_day_str(now));
     }
 
     #[test]

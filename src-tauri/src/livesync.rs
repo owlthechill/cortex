@@ -530,6 +530,8 @@ mod tests {
         assert_eq!(n2, 0, "nothing changed after the watermark");
 
         // Delete on A → tombstone rides the next delta → B's row dies too.
+        // The delete must be later than the watermark, which is 10 ms ahead.
+        std::thread::sleep(std::time::Duration::from_millis(30));
         {
             let ca = a.db.lock().unwrap();
             ca.execute("DELETE FROM subjects WHERE id=?1", [&subj_id]).unwrap();
