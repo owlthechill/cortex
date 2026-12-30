@@ -19,7 +19,6 @@ mod ingest;
 mod livesync;
 mod llm;
 mod models;
-mod moodle;
 mod mpv;
 mod notes;
 mod parts;
@@ -62,21 +61,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        // Moodle SSO callback: the launch flow redirects to cortexmoodle://token=…
-        // This handler receives the RAW callback URI (so the base64 token isn't
-        // corrupted by URL normalization) and hands it to the moodle module.
-        .register_uri_scheme_protocol("cortexmoodle", |ctx, request| {
-            let raw = request.uri().to_string();
-            let app = ctx.app_handle().clone();
-            std::thread::spawn(move || moodle::handle_sso_uri(&app, &raw));
-            tauri::http::Response::builder()
-                .header("Content-Type", "text/html; charset=utf-8")
-                .body(
-                    b"<html><body style=\"font-family:system-ui;padding:2rem;background:#111;color:#eee\">Signed in to Moodle. You can close this window.</body></html>"
-                        .to_vec(),
-                )
-                .unwrap()
-        })
         .setup(|app| {
             // Per-app data dir (created if missing); DB lives at cortex.db.
             // CORTEX_DATA_DIR overrides it — used to run an isolated, throwaway
@@ -167,7 +151,7 @@ pub fn run() {
 
             // Mobile: ask for notification permission once at startup, off the
             // setup path (the iOS prompt blocks the calling thread). Without
-            // this, lecture-ready alerts and the scheduled deadline reminders
+            // this, lecture-ready alerts and reminders
             // never appear — nothing on the phone asks by itself.
             #[cfg(mobile)]
             {
@@ -178,10 +162,6 @@ pub fn run() {
                     if !matches!(n.permission_state(), Ok(PermissionState::Granted)) {
                         let _ = n.request_permission();
                     }
-                    // Permission may have just been granted: put the deadline
-                    // alerts in place from the data we already have (a Moodle
-                    // sync later refreshes them).
-                    alerts::schedule_deadline_alerts(&handle);
                 });
             }
 
@@ -406,15 +386,6 @@ pub fn run() {
             sync::sync_test,
             sync::sync_push,
             sync::sync_pull,
-            moodle::moodle_connect,
-            moodle::moodle_set_token,
-            moodle::moodle_login_sso,
-            moodle::moodle_status,
-            moodle::moodle_disconnect,
-            moodle::moodle_sync,
-            moodle::moodle_data,
-            moodle::moodle_link_subject,
-            moodle::moodle_autolink,
             commands::set_subject_framework,
             commands::get_subject_framework,
             commands::get_subject_framework_text,

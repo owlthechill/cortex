@@ -48,7 +48,6 @@
     { id: "keybinds",   label: "Keybinds",      icon: "cmd" },
     { id: "homelab",    label: "Integrations",  icon: "globe" },
     { id: "calendar",   label: "Google Calendar", icon: "globe" },
-    { id: "experimental", label: "Experimental", icon: "bolt" },
     { id: "audio",      label: "Audio",         icon: "music" },
     { id: "data",       label: "Data & privacy",icon: "doc" },
     { id: "about",      label: "About",         icon: "diamond" },
@@ -56,20 +55,12 @@
 
   // Mobile is a homelab-first portable view: drop the desktop-only Keybinds tab
   // and lead with Integrations (homelab). Desktop order/contents are unchanged.
-  const MOBILE_TABS = ["homelab", "keys", "models", "appearance", "calendar", "experimental", "audio", "data", "profile", "about"];
+  const MOBILE_TABS = ["homelab", "keys", "models", "appearance", "calendar", "audio", "data", "profile", "about"];
   const navTabs = isMobile
     ? MOBILE_TABS.map((id) => TABS.find((t) => t.id === id)).filter((t): t is (typeof TABS)[number] => !!t)
     : TABS;
 
   let tab = $state<string>("profile");
-  // Honour a deep-link from elsewhere (e.g. the subject Overview → Moodle setup).
-  $effect(() => {
-    if (app.settingsTab) {
-      tab = app.settingsTab;
-      app.settingsTab = null;
-    }
-  });
-
   // This view owns the global keys while open
   $effect(() => {
     (window as any).__cortexViewKeys = true;
@@ -568,101 +559,6 @@
     }
   }
 
-  // ---- Experimental features ----
-  let expMoodle = $state(false);
-  function toggleExpMoodle() {
-    expMoodle = !expMoodle;
-    api.setSetting("exp_moodle", expMoodle ? "true" : "false").catch(() => {});
-  }
-
-  // ---- Moodle integration ----
-  let mdUrl   = $state("");
-  let mdUser  = $state("");
-  let mdPass  = $state("");
-  let mdToken = $state("");
-  let mdAuthMode = $state<"password" | "token">("token"); // SU uses Microsoft SSO → token paste
-  let mdBusy  = $state(false);
-  let mdStatus = $state<api.MoodleStatus>({ configured: false, user_id: 0, last_sync: 0 });
-  let mdData = $state<api.MoodleData>({ courses: [], grades: [], deadlines: [], announcements: [] });
-  let mdSummary = $state<api.MoodleSummary | null>(null);
-  // Upcoming deadlines (future, soonest first) for the synced-data preview.
-  const mdUpcoming = $derived(
-    mdData.deadlines
-      .filter((d) => d.due_at * 1000 >= Date.now() - 12 * 3600 * 1000)
-      .sort((a, b) => a.due_at - b.due_at)
-  );
-
-  async function loadMoodle() {
-    try {
-      mdStatus = await api.moodleStatus();
-      if (mdStatus.configured) mdData = await api.moodleData();
-    } catch { /* not configured yet */ }
-  }
-  async function mdConnect() {
-    mdBusy = true;
-    try {
-      const name = mdAuthMode === "password"
-        ? await api.moodleConnect(mdUrl, mdUser.trim(), mdPass)
-        : await api.moodleSetToken(mdUrl, mdToken);
-      mdPass = ""; // never keep the password around
-      app.pushToast({ kind: "success", title: "Moodle connected", body: name || undefined });
-      await loadMoodle();
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Moodle connect failed", body: String(e) });
-    } finally { mdBusy = false; }
-  }
-  async function mdSyncNow() {
-    mdBusy = true;
-    try {
-      mdSummary = await api.moodleSync();
-      app.pushToast({ kind: "success", title: "Moodle synced",
-        body: `${mdSummary.courses} courses · ${mdSummary.grades} grades · ${mdSummary.deadlines} deadlines · ${mdSummary.announcements} announcements` });
-      await loadMoodle();
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Moodle sync failed", body: String(e) });
-    } finally { mdBusy = false; }
-  }
-  async function mdAutolink() {
-    try {
-      const n = await api.moodleAutolink();
-      app.pushToast({ kind: n ? "success" : "info", title: `Auto-linked ${n} subject${n === 1 ? "" : "s"}` });
-      await app.refresh();
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Auto-link failed", body: String(e) });
-    }
-  }
-  async function mdDisconnect() {
-    try {
-      await api.moodleDisconnect();
-      mdToken = "";
-      await loadMoodle();
-      app.pushToast({ kind: "info", title: "Moodle disconnected" });
-    } catch { /* ignore */ }
-  }
-  function mdCourseName(courseId: string): string {
-    return mdData.courses.find((c) => c.id === courseId)?.fullname || courseId;
-  }
-  async function mdLoginSso() {
-    try {
-      await api.moodleLoginSso(mdUrl);
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Could not open SSO login", body: String(e) });
-    }
-  }
-  // SSO login happens in a separate window; react to its result here.
-  $effect(() => {
-    let un1: (() => void) | undefined;
-    let un2: (() => void) | undefined;
-    api.onMoodleSsoDone(async (name) => {
-      app.pushToast({ kind: "success", title: "Moodle connected", body: name || undefined });
-      await loadMoodle();
-    }).then((u) => (un1 = u));
-    api.onMoodleSsoError((msg) =>
-      app.pushToast({ kind: "error", title: "SSO login failed", body: msg })
-    ).then((u) => (un2 = u));
-    return () => { un1?.(); un2?.(); };
-  });
-
   // Diagrams/images from the homelab SearXNG. Mirrors app.webImagesEnabled and
   // persists an explicit choice so it survives the "default-on-when-connected".
   function setWebImages(on: boolean) {
@@ -1102,9 +998,6 @@
       if (s.profile_style)     style    = s.profile_style;
       if (s.profile_explain)   explain  = s.profile_explain.split(",").filter(Boolean);
 
-      expMoodle = s.exp_moodle === "true";
-      if (s.moodle_url) mdUrl = s.moodle_url;
-      void loadMoodle();
 
       // Hydration complete — persist effects may now write without clobbering.
       loaded = true;
@@ -2478,122 +2371,6 @@ Notes: {about}</pre>
               </div>
             </div>
           </div>
-        </section>
-      </div>
-
-    <!-- ===== EXPERIMENTAL ===== -->
-    {:else if tab === "experimental"}
-      <div class="set-pane">
-        <header class="set-head">
-          <div class="eyebrow">Settings</div>
-          <h2 class="set-title">Experimental</h2>
-          <p class="set-sub">Early features that may be rough or change. Toggle one on to try it.</p>
-        </header>
-
-        <section class="set-group">
-          <div class="set-group-h svc-h">
-            <div>
-              <h3 class="set-group-t">University portal (Moodle)</h3>
-              <p class="set-group-d">Pull grades, assignments, deadlines and announcements from your Moodle portal into Cortex.</p>
-            </div>
-            <button class={"st-toggle" + (expMoodle ? " on" : "")} type="button" onclick={toggleExpMoodle} role="switch" aria-checked={expMoodle} aria-label="enable moodle"><span class="st-knob"></span></button>
-          </div>
-
-          {#if expMoodle}
-            <div class="set-card">
-              <div class="set-row">
-                <div class="set-row-l">
-                  <div class="set-row-t">Connection</div>
-                  <div class="set-row-d">{mdStatus.configured ? `Connected · last sync ${fmtSyncTime(mdStatus.last_sync)}` : "Not connected"}</div>
-                </div>
-                <span class="status-pill status-pill--{mdStatus.configured ? 'ready' : 'pending'}"><span class="dot"></span>{mdStatus.configured ? "Connected" : "Off"}</span>
-              </div>
-
-              <div class="set-row stacked">
-                <div class="set-row-t">Moodle site URL</div>
-                <input class="input mono" bind:value={mdUrl} placeholder="https://moodle.your-school.edu" />
-              </div>
-
-              <div class="set-row">
-                <div class="set-row-l">
-                  <div class="set-row-t">Sign-in method</div>
-                  <div class="set-row-d">Many institutions use SSO (Microsoft/SAML), so username/password often won't work — paste a web-services token instead.</div>
-                </div>
-                <div class="set-row-r" style="gap:6px">
-                  <button class={"btn btn--sm" + (mdAuthMode === 'token' ? ' btn--primary' : ' btn--ghost')} type="button" onclick={() => (mdAuthMode = 'token')}>Token</button>
-                  <button class={"btn btn--sm" + (mdAuthMode === 'password' ? ' btn--primary' : ' btn--ghost')} type="button" onclick={() => (mdAuthMode = 'password')}>Password</button>
-                </div>
-              </div>
-
-              {#if mdAuthMode === 'password'}
-                <div class="set-row stacked">
-                  <div class="set-row-t">Username</div>
-                  <input class="input mono" bind:value={mdUser} placeholder="student number" />
-                </div>
-                <div class="set-row stacked">
-                  <div class="set-row-t">Password</div>
-                  <input class="input mono" type="password" bind:value={mdPass} placeholder="••••••••" />
-                </div>
-              {:else}
-                <div class="set-row stacked">
-                  <div class="set-row-t">Web-services token</div>
-                  <input class="input mono" bind:value={mdToken} placeholder="paste your Moodle token" />
-                  <div class="set-row-d">Obtain it from the official Moodle app or a browser login. Stored locally; your password is never sent to Cortex.</div>
-                </div>
-              {/if}
-
-              <div class="set-row">
-                <div class="set-row-l"><div class="set-row-d">Connect, then sync to pull your data.</div></div>
-                <div class="set-row-r" style="gap:8px">
-                  {#if mdStatus.configured}
-                    <button class="btn btn--ghost btn--sm" type="button" onclick={mdDisconnect} disabled={mdBusy}>Disconnect</button>
-                    <button class="btn btn--primary btn--sm" type="button" onclick={mdSyncNow} disabled={mdBusy}><Icon name="refresh" size={12} /> {mdBusy ? "Syncing…" : "Sync now"}</button>
-                  {:else}
-                    <button class="btn btn--sm" type="button" onclick={mdLoginSso}>Sign in via browser (SSO)</button>
-                    <button class="btn btn--primary btn--sm" type="button" onclick={mdConnect} disabled={mdBusy || (mdAuthMode==='token' ? !mdToken.trim() : !mdUser.trim())}>{mdBusy ? "Connecting…" : "Connect"}</button>
-                  {/if}
-                </div>
-              </div>
-
-              {#if mdStatus.configured}
-                <div class="set-row">
-                  <div class="set-row-l">
-                    <div class="set-row-t">Link subjects to courses</div>
-                    <div class="set-row-d">Auto-match your Cortex subjects to Moodle courses by code/name.</div>
-                  </div>
-                  <div class="set-row-r"><button class="btn btn--sm" type="button" onclick={mdAutolink}>Auto-link</button></div>
-                </div>
-              {/if}
-
-              {#if mdData.courses.length}
-                <div class="set-row stacked">
-                  <div class="set-row-t">Synced data</div>
-                  <div class="md-stats">
-                    <span class="md-stat"><b>{mdData.courses.length}</b> courses</span>
-                    <span class="md-stat"><b>{mdData.grades.length}</b> grades</span>
-                    <span class="md-stat"><b>{mdData.deadlines.length}</b> deadlines</span>
-                    <span class="md-stat"><b>{mdData.announcements.length}</b> announcements</span>
-                  </div>
-                  {#if mdUpcoming.length}
-                    <div class="md-up-h mono">Upcoming deadlines</div>
-                    <ul class="md-up">
-                      {#each mdUpcoming.slice(0, 6) as d (d.id)}
-                        <li>
-                          <span class="md-up-date mono">{new Date(d.due_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
-                          {#if d.url}
-                            <button class="md-up-name md-up-link" onclick={() => d.url && api.openExternal(d.url)} title={d.name}>{d.name}</button>
-                          {:else}
-                            <span class="md-up-name" title={d.name}>{d.name}</span>
-                          {/if}
-                          {#if d.course_id}<span class="md-up-course" title={mdCourseName(d.course_id)}>{mdCourseName(d.course_id)}</span>{/if}
-                        </li>
-                      {/each}
-                    </ul>
-                  {/if}
-                </div>
-              {/if}
-            </div>
-          {/if}
         </section>
       </div>
 

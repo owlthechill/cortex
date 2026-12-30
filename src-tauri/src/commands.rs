@@ -436,8 +436,8 @@ pub fn list_archived_subjects(state: State<AppState>) -> Result<Vec<Subject>> {
     repo::list_archived_subjects(&c)
 }
 
-/// Open a URL in the system's default browser (or matching app). Used for
-/// "Open in Moodle" and other external links — a webview `<a target="_blank">`
+/// Open a URL in the system's default browser (or matching app). Used for all
+/// external links, because a webview `<a target="_blank">`
 /// is a no-op in Tauri, so links must round-trip through the OS opener.
 /// Goes through the opener plugin: hand-spawning xdg-open/open worked only on
 /// desktop — iOS/Android forbid fork/exec, so every external link on a phone
@@ -446,12 +446,8 @@ pub fn list_archived_subjects(state: State<AppState>) -> Result<Vec<Subject>> {
 pub fn open_external(app: AppHandle, url: String) -> Result<()> {
     use tauri_plugin_opener::OpenerExt;
     let url = url.trim();
-    // Web links plus the one app scheme we deliberately deep-link into
-    // (the Moodle mobile app) — never arbitrary strings.
-    if !(url.starts_with("http://")
-        || url.starts_with("https://")
-        || url.starts_with("moodlemobile://"))
-    {
+    // Web links only, never arbitrary strings.
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(Error::Other("refusing to open a non-http(s) URL".into()));
     }
     app.opener()
@@ -1690,7 +1686,7 @@ pub fn seed_demo(state: State<AppState>) -> Result<Vec<Subject>> {
 // ---- AI: chat (RAG) ---------------------------------------------------
 
 /// Heuristic: does this question explicitly ask about marks / assessment weighting?
-/// This gates the per-subject module-framework + Moodle-grade injection into chat —
+/// This gates the per-subject module-framework injection into chat —
 /// the framework is NEVER part of normal retrieval, only pulled in on questions like
 /// "what is my A2 weighted?" so everyday chat stays clean and cheap.
 fn query_wants_marks(q: &str) -> bool {
@@ -1701,50 +1697,6 @@ fn query_wants_marks(q: &str) -> bool {
         "promotion", "subminimum", "final mark", "module mark", "needed to",
     ];
     KW.iter().any(|k| l.contains(k))
-}
-
-/// Format the subject's linked-Moodle grade items as "- item: grade (pct)" lines.
-/// Empty when the subject isn't linked to a Moodle course or has no synced grades.
-fn moodle_grades_for_subject(c: &Connection, subject_id: &str) -> String {
-    let course_id: Option<String> = c
-        .query_row(
-            "SELECT moodle_course_id FROM subjects WHERE id=?1",
-            rusqlite::params![subject_id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .ok()
-        .flatten();
-    let Some(course_id) = course_id.filter(|s| !s.is_empty()) else {
-        return String::new();
-    };
-    let Ok(mut stmt) = c.prepare(
-        "SELECT item_name, grade, percentage FROM moodle_grades WHERE course_id=?1 ORDER BY id",
-    ) else {
-        return String::new();
-    };
-    let rows = stmt.query_map(rusqlite::params![course_id], |r| {
-        Ok((
-            r.get::<_, Option<String>>(0)?.unwrap_or_default(),
-            r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-            r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-        ))
-    });
-    let mut out = String::new();
-    if let Ok(rows) = rows {
-        for (name, grade, pct) in rows.flatten() {
-            if name.is_empty() {
-                continue;
-            }
-            let g = if grade.is_empty() { "—".into() } else { grade };
-            let p = if pct.is_empty() {
-                String::new()
-            } else {
-                format!(" ({pct})")
-            };
-            out.push_str(&format!("- {name}: {g}{p}\n"));
-        }
-    }
-    out
 }
 
 /// Scoped retrieval-augmented chat. Embeds the query, retrieves top-k chunks
@@ -1869,7 +1821,7 @@ pub async fn chat_answer(
     }
 
     // Module-framework reference: ONLY when the question is explicitly about marks /
-    // weighting. Pull the subject's framework text + their synced Moodle grades so a
+    // weighting. Pull the subject's framework text so a
     // question like "what is my A2 weighted?" can be answered with real numbers.
     let mut framework_block = String::new();
     if query_wants_marks(&query) {
@@ -1888,11 +1840,6 @@ pub async fn chat_answer(
                 "\n\nMODULE FRAMEWORK (official assessment structure & weighting):\n{}",
                 truncate(&fw, 12000)
             ));
-        }
-        let grades = moodle_grades_for_subject(&c, &subject_id);
-        if !grades.is_empty() {
-            framework_block
-                .push_str(&format!("\n\nYOUR RECORDED MARKS (synced from Moodle):\n{grades}"));
         }
     }
 
@@ -1941,10 +1888,9 @@ pub async fn chat_answer(
         // Override the strict sources-only rule for this assessment question.
         system.push_str(
             " ASSESSMENT QUESTION: the user is asking about marks/weighting. Besides the sources you \
-             have a MODULE FRAMEWORK block (official assessment structure & weights) and possibly a \
-             YOUR RECORDED MARKS block (their actual Moodle grades). You MAY use these and do the \
-             arithmetic to answer directly — show the calculation briefly. If a weight or mark you'd \
-             need is missing from those blocks, say exactly what's missing instead of guessing, and \
+             have a MODULE FRAMEWORK block (official assessment structure & weights). You MAY use it \
+             and do the arithmetic to answer directly — show the calculation briefly. If a weight or mark you'd \
+             need is not given there or in the question, say exactly what's missing instead of guessing, and \
              do not invent numbers.",
         );
     }

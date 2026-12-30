@@ -44,7 +44,6 @@ export interface Subject {
   topics: Topic[];
   created_at: number;
   updated_at: number;
-  moodle_course_id?: string | null;
   calendar_aliases?: string | null;
   archived?: boolean;
 }
@@ -207,36 +206,6 @@ export const syncTest = (url: string, user: string, pass: string) =>
 export const syncPush = () => invoke<number>("sync_push");
 /** Pull + merge the remote vault into the local DB; returns true if a newer remote was merged. */
 export const syncPull = () => invoke<boolean>("sync_pull");
-
-// ---- Moodle integration (experimental) ----
-export interface MoodleStatus { configured: boolean; user_id: number; last_sync: number }
-export interface MoodleSummary { courses: number; grades: number; deadlines: number; announcements: number }
-export interface MoodleCourse { id: string; shortname: string; fullname: string }
-export interface MoodleGrade { course_id: string; item_name: string; grade: string; percentage: string; feedback: string }
-export interface MoodleDeadline { id: string; course_id: string; name: string; due_at: number; kind: string; status: string; url: string }
-export interface MoodleAnnouncement { id: string; course_id: string; subject: string; message: string; posted_at: number; url: string }
-export interface MoodleData { courses: MoodleCourse[]; grades: MoodleGrade[]; deadlines: MoodleDeadline[]; announcements: MoodleAnnouncement[] }
-/** Connect with username+password (non-SSO). Returns the user's full name. */
-export const moodleConnect = (url: string, username: string, password: string) =>
-  invoke<string>("moodle_connect", { url, username, password });
-/** Connect with a pasted web-services token (SSO sites). Returns the user's full name. */
-export const moodleSetToken = (url: string, token: string) =>
-  invoke<string>("moodle_set_token", { url, token });
-/** Open the Moodle SSO launch flow in a window; token captured via the callback. */
-export const moodleLoginSso = (url: string) => invoke<void>("moodle_login_sso", { url });
-/** Fired when the SSO login window captures + stores a token. Payload: user's name. */
-export const onMoodleSsoDone = (cb: (name: string) => void): Promise<UnlistenFn> =>
-  listen<string>("moodle-sso-done", (e) => cb(e.payload));
-/** Fired when the SSO login flow fails. Payload: error message. */
-export const onMoodleSsoError = (cb: (msg: string) => void): Promise<UnlistenFn> =>
-  listen<string>("moodle-sso-error", (e) => cb(e.payload));
-export const moodleStatus = () => invoke<MoodleStatus>("moodle_status");
-export const moodleDisconnect = () => invoke<void>("moodle_disconnect");
-export const moodleSync = () => invoke<MoodleSummary>("moodle_sync");
-export const moodleData = () => invoke<MoodleData>("moodle_data");
-export const moodleLinkSubject = (subjectId: string, courseId: string | null) =>
-  invoke<void>("moodle_link_subject", { subjectId, courseId });
-export const moodleAutolink = () => invoke<number>("moodle_autolink");
 
 // ---- calendar event → subject matching (no AI) ----
 export const setSubjectAliases = (subjectId: string, aliases: string) =>

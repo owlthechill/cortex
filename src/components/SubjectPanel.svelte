@@ -1,135 +1,14 @@
 <script lang="ts">
   // Subject detail panel (modal). Opened by clicking the subject header in
-  // SubjectView. Holds the subject's About info, the Moodle link + synced
-  // grades/deadlines/announcements, and the module framework — whose original file
-  // opens in-app as a PDF, like a source.
+  // SubjectView. Holds calendar matching, topics and the module framework — whose
+  // original file opens in-app as a PDF, like a source.
   import { app } from "../lib/store.svelte";
   import * as api from "../lib/api";
   import Icon from "./Icon.svelte";
-  import Picker from "./Picker.svelte";
   import TopicRow from "./TopicRow.svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import { isMobile } from "../lib/platform";
 
   const subj = $derived(app.activeSubject);
-
-  // ── Moodle state ──────────────────────────────────────────────
-  let mdStatus = $state<api.MoodleStatus>({ configured: false, user_id: 0, last_sync: 0 });
-  let mdData = $state<api.MoodleData>({ courses: [], grades: [], deadlines: [], announcements: [] });
-  let syncing = $state(false);
-  let linking = $state(false);
-  // Moodle base URL (setting) → used to deep-link "Open in Moodle".
-  let moodleUrl = $state("");
-
-  async function loadMoodle() {
-    try {
-      mdStatus = await api.moodleStatus();
-      mdData = mdStatus.configured
-        ? await api.moodleData()
-        : { courses: [], grades: [], deadlines: [], announcements: [] };
-      moodleUrl = (await api.getSetting("moodle_url")) ?? "";
-    } catch {
-      /* leave defaults — surfaced as "not connected" */
-    }
-  }
-
-  const linkedCourseId = $derived(subj?.moodle_course_id ?? null);
-  const linkedCourse = $derived(
-    linkedCourseId ? mdData.courses.find((c) => c.id === linkedCourseId) ?? null : null
-  );
-  // Moodle course permalink: {base}/course/view.php?id={courseId}.
-  const courseUrl = $derived(
-    moodleUrl && linkedCourseId
-      ? `${moodleUrl.replace(/\/+$/, "")}/course/view.php?id=${linkedCourseId}`
-      : null
-  );
-  // On a phone, deep-link into the Moodle mobile app (custom scheme) instead of a
-  // browser tab; if that fails (Moodle app not installed / scheme unhandled),
-  // fall back to the web URL in the browser. Desktop goes straight to the web.
-  function openCourse() {
-    if (!courseUrl) return;
-    const web = courseUrl;
-    if (isMobile) {
-      api.openExternal(`moodlemobile://link=${encodeURIComponent(web)}`).catch(() => {
-        void api.openExternal(web).catch(() => {});
-      });
-    } else {
-      void api.openExternal(web).catch(() => {});
-    }
-  }
-  const courseGrades = $derived(
-    linkedCourseId ? mdData.grades.filter((g) => g.course_id === linkedCourseId) : []
-  );
-  const courseDeadlines = $derived(
-    linkedCourseId
-      ? mdData.deadlines.filter((d) => d.course_id === linkedCourseId).sort((a, b) => a.due_at - b.due_at)
-      : []
-  );
-  const courseAnnouncements = $derived(
-    linkedCourseId
-      ? mdData.announcements.filter((a) => a.course_id === linkedCourseId).sort((a, b) => b.posted_at - a.posted_at)
-      : []
-  );
-  const courseOptions = $derived(
-    mdData.courses.map((c) => ({ id: c.id, label: c.fullname || c.shortname || c.id }))
-  );
-
-  async function linkCourse(courseId: string) {
-    if (!subj || !courseId) return;
-    linking = true;
-    try {
-      await api.moodleLinkSubject(subj.id, courseId);
-      await app.refresh();
-      app.pushToast({ kind: "success", title: "Linked to Moodle course" });
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Link failed", body: String(e) });
-    } finally {
-      linking = false;
-    }
-  }
-  async function unlinkCourse() {
-    if (!subj) return;
-    try {
-      await api.moodleLinkSubject(subj.id, null);
-      await app.refresh();
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Unlink failed", body: String(e) });
-    }
-  }
-  async function autoMatch() {
-    linking = true;
-    try {
-      const n = await api.moodleAutolink();
-      await app.refresh();
-      app.pushToast({
-        kind: n > 0 ? "success" : "info",
-        title: n > 0 ? `Matched ${n} subject${n === 1 ? "" : "s"}` : "No new matches",
-        body: n > 0 ? undefined : "Pick the course manually below.",
-      });
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Auto-match failed", body: String(e) });
-    } finally {
-      linking = false;
-    }
-  }
-  async function syncNow() {
-    syncing = true;
-    try {
-      const s = await api.moodleSync();
-      await loadMoodle();
-      await app.loadMoodleData();   // refresh the app-wide feed + badge
-      app.notifyEventsChanged();    // deadlines mirrored into the calendar
-      app.pushToast({
-        kind: "success",
-        title: "Moodle synced",
-        body: `${s.grades} grades · ${s.deadlines} deadlines · ${s.announcements} announcements`,
-      });
-    } catch (e) {
-      app.pushToast({ kind: "error", title: "Sync failed", body: String(e) });
-    } finally {
-      syncing = false;
-    }
-  }
 
   // ── Module framework ──────────────────────────────────────────
   let framework = $state<api.FrameworkMeta | null>(null);
@@ -138,21 +17,6 @@
   let fwViewing = $state(false);
   let fwText = $state<string | null>(null);
   const fwSrc = $derived(framework?.file_path ? convertFileSrc(framework.file_path) : "");
-
-  // Open an announcement/deadline in the shared themed detail reader.
-  const courseLabel = $derived(linkedCourse?.fullname || linkedCourse?.shortname || "");
-  function openAnnouncement(a: api.MoodleAnnouncement) {
-    app.openDetail({
-      id: a.id, kind: "announcement", title: a.subject, course: courseLabel,
-      ts: a.posted_at * 1000, url: a.url, message: a.message, subjectId: subj?.id ?? null,
-    });
-  }
-  function openDeadline(d: api.MoodleDeadline) {
-    app.openDetail({
-      id: d.id, kind: d.kind === "exam" ? "exam" : "deadline", title: d.name, course: courseLabel,
-      ts: d.due_at * 1000, url: d.url, message: "", subjectId: subj?.id ?? null,
-    });
-  }
 
   async function loadFramework() {
     const id = subj?.id;
@@ -231,18 +95,15 @@
     });
   }
 
-  // Load Moodle + framework whenever the panel opens (or the subject changes).
+  // Load the framework whenever the panel opens (or the subject changes).
   $effect(() => {
     if (!app.subjectPanelOpen) { fwViewing = false; return; }
     void subj?.id;
-    loadMoodle();
     loadFramework();
   });
 
   function onKey(e: KeyboardEvent) {
     if (!app.subjectPanelOpen) return;
-    // The shared detail reader (app.detail) owns Esc while it's open.
-    if (app.detail) return;
     e.stopPropagation();
     if (e.key === "Escape") {
       e.preventDefault();
@@ -252,7 +113,6 @@
   }
 
   // ── formatting helpers ────────────────────────────────────────
-  // Moodle deadlines/announcements are epoch SECONDS; last_sync/framework are ms.
   function fmtMs(ms: number): string {
     if (!ms) return "—";
     try {
@@ -260,23 +120,6 @@
     } catch {
       return "—";
     }
-  }
-  const fmtSecs = (s: number) => fmtMs(s * 1000);
-  function relMs(ms: number): string {
-    if (!ms) return "never";
-    const mins = Math.round((Date.now() - ms) / 60000);
-    if (mins < 1) return "just now";
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.round(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    return `${Math.round(hrs / 24)}d ago`;
-  }
-  // Plain-text preview of a Moodle HTML message (for the row's hover title).
-  function stripHtml(html: string): string {
-    return html
-      .replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
-      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;/g, "'")
-      .replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
   }
 </script>
 
@@ -303,92 +146,6 @@
       </div>
 
       <div class="sp-body">
-        <!-- University portal (Moodle) -->
-        <section class="sp-card">
-          <div class="sp-card-h">
-            <Icon name="link" size={14} /><span>University portal</span>
-            <div class="grow"></div>
-            {#if mdStatus.configured && linkedCourse}
-              <span class="sp-faint mono sm">synced {relMs(mdStatus.last_sync)}</span>
-              <button class="btn btn--sm" onclick={syncNow} disabled={syncing}>
-                <Icon name="refresh" size={12} /> {syncing ? "Syncing…" : "Sync"}
-              </button>
-            {/if}
-          </div>
-
-          {#if !mdStatus.configured}
-            <div class="sp-empty">
-              <p class="sp-faint">Connect your Moodle portal to pull grades, deadlines and announcements into this subject.</p>
-              <button class="btn btn--sm btn--primary" onclick={() => { app.closeSubjectPanel(); app.openSettings("experimental"); }}>
-                <Icon name="settings" size={12} /> Open Moodle settings
-              </button>
-            </div>
-          {:else if !linkedCourse}
-            <div class="sp-empty">
-              <p class="sp-faint">This subject isn't linked to a Moodle course yet.</p>
-              <div class="sp-link-row">
-                <div style:flex="1">
-                  <Picker value="" onChange={linkCourse} options={courseOptions} placeholder={courseOptions.length ? "Link a Moodle course…" : "No courses — sync in Settings first"} />
-                </div>
-                <button class="btn btn--sm" onclick={autoMatch} disabled={linking}><Icon name="bolt" size={12} /> Auto-match</button>
-              </div>
-            </div>
-          {:else}
-            <div class="sp-course mono">
-              <Icon name="check" size={12} /> {linkedCourse.fullname || linkedCourse.shortname}
-              <div class="grow"></div>
-              {#if courseUrl}
-                <button class="btn btn--sm" onclick={openCourse} title="Open this course in Moodle">
-                  <Icon name="external" size={12} /> Open in Moodle
-                </button>
-              {/if}
-              <button class="sp-unlink" onclick={unlinkCourse} title="Unlink course">unlink</button>
-            </div>
-            <div class="sp-grid">
-              <div class="sp-sub-card">
-                <div class="sp-sub-h mono"><Icon name="chart" size={12} /> Grades <span class="sp-faint">· {courseGrades.length}</span></div>
-                {#if courseGrades.length === 0}<p class="sp-faint sm">No grades synced.</p>{:else}
-                  <ul class="sp-list">
-                    {#each courseGrades as g (g.course_id + g.item_name)}
-                      <li><span class="sp-li-name" title={g.item_name}>{g.item_name}</span><span class="sp-li-val mono">{g.percentage || g.grade || "—"}</span></li>
-                    {/each}
-                  </ul>
-                {/if}
-              </div>
-              <div class="sp-sub-card">
-                <div class="sp-sub-h mono"><Icon name="calendar" size={12} /> Deadlines <span class="sp-faint">· {courseDeadlines.length}</span></div>
-                {#if courseDeadlines.length === 0}<p class="sp-faint sm">Nothing due.</p>{:else}
-                  <ul class="sp-list">
-                    {#each courseDeadlines.slice(0, 8) as d (d.id)}
-                      <li>
-                        <button class="sp-row-link" onclick={() => openDeadline(d)} title={d.name}>
-                          <span class="sp-li-name">{d.name}</span>
-                          <span class="sp-li-val mono" class:sp-exam={d.kind === "exam"}>{fmtSecs(d.due_at)}</span>
-                        </button>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              </div>
-              <div class="sp-sub-card">
-                <div class="sp-sub-h mono"><Icon name="chat" size={12} /> Announcements <span class="sp-faint">· {courseAnnouncements.length}</span></div>
-                {#if courseAnnouncements.length === 0}<p class="sp-faint sm">No announcements.</p>{:else}
-                  <ul class="sp-list">
-                    {#each courseAnnouncements.slice(0, 8) as a (a.id)}
-                      <li>
-                        <button class="sp-ann-btn" onclick={() => openAnnouncement(a)} title={stripHtml(a.message)}>
-                          <span class="sp-ann-subj">{a.subject}</span>
-                          <span class="sp-faint sm mono">{fmtSecs(a.posted_at)}</span>
-                        </button>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              </div>
-            </div>
-          {/if}
-        </section>
-
         <!-- Calendar matching -->
         <section class="sp-card">
           <div class="sp-card-h"><Icon name="calendar" size={14} /><span>Calendar matching</span></div>
@@ -503,32 +260,9 @@
 
   .sp-empty { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
   .sp-empty p { margin: 0; }
-  .sp-link-row { display: flex; gap: 8px; width: 100%; align-items: center; }
 
-  .sp-course { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 13px; margin-bottom: 12px; }
-  .sp-unlink { background: none; border: none; color: var(--fg-faint); cursor: pointer; font-size: 11px; text-decoration: underline; padding: 0 0 0 4px; }
-  .sp-unlink:hover { color: var(--fg-bright); }
 
-  .sp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
-  .sp-sub-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--rad-2, 6px); padding: 11px; min-height: 80px; }
-  .sp-sub-h { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-bright); margin-bottom: 8px; }
-  .sp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .sp-list li { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
-  .sp-li-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sp-li-val { color: var(--fg-bright); white-space: nowrap; }
-  .sp-exam { color: #e0708a; }
-  .sp-ann-subj { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sp-ann-btn {
-    display: flex; align-items: baseline; gap: 8px; width: 100%;
-    background: none; border: none; padding: 3px 4px; margin: 0 -4px; border-radius: var(--rad-2, 6px);
-    font: inherit; font-size: 12px; color: inherit; text-align: left; cursor: pointer;
-  }
-  .sp-ann-btn:hover { background: var(--surface); color: var(--fg-bright); }
-  .sp-ann-btn:hover .sp-ann-subj { color: var(--accent); }
 
-  .sp-row-link { display: flex; align-items: baseline; gap: 8px; width: 100%; color: inherit; text-decoration: none; padding: 2px 4px; margin: 0 -4px; border-radius: var(--rad-2, 6px); background: none; border: none; cursor: pointer; font: inherit; text-align: left; }
-  .sp-row-link:hover { background: var(--surface); }
-  .sp-row-link:hover .sp-li-name { color: var(--accent); }
 
   .sp-topics { display: flex; flex-direction: column; gap: 8px; }
 

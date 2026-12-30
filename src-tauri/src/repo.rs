@@ -121,14 +121,13 @@ fn map_subject(r: &rusqlite::Row) -> rusqlite::Result<Subject> {
         topics: Vec::new(),
         created_at: r.get(8)?,
         updated_at: r.get(9)?,
-        moodle_course_id: r.get(10)?,
-        calendar_aliases: r.get(11)?,
-        archived: r.get::<_, i64>(12)? != 0,
+        calendar_aliases: r.get(10)?,
+        archived: r.get::<_, i64>(11)? != 0,
     })
 }
 
 const SUBJECT_COLS: &str =
-    "id, name, code, glyph, color, status, streak, position, created_at, updated_at, moodle_course_id, calendar_aliases, archived";
+    "id, name, code, glyph, color, status, streak, position, created_at, updated_at, calendar_aliases, archived";
 
 /// Full Subjects → Topics → Sources tree (what the sidebar + dashboard render).
 /// Batched: a fixed 5 queries regardless of subject/topic/source counts

@@ -237,18 +237,6 @@
 .gcal-tag { flex: none; font-size: var(--t-2xs); color: var(--fg-faint); border: 1px solid var(--border); border-radius: var(--rad-pill); padding: 1px 7px; }
 .gcal-on { flex: none; margin-left: auto; font-size: var(--t-2xs); color: var(--accent); }
 
-/* Moodle "Synced data" preview (Settings → Experimental) */
-.md-stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
-.md-stat { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--rad-pill); padding: 3px 11px; font-size: var(--t-xs); color: var(--fg-faint); }
-.md-stat b { color: var(--fg-bright); font-weight: 600; }
-.md-up-h { font-size: var(--t-2xs); color: var(--fg-faint); text-transform: uppercase; letter-spacing: 0.08em; margin-top: 10px; }
-.md-up { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.md-up li { display: flex; align-items: baseline; gap: 10px; font-size: var(--t-xs); }
-.md-up-date { color: var(--accent); white-space: nowrap; min-width: 54px; }
-.md-up-name { color: var(--fg); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
-button.md-up-link { background: none; border: none; padding: 0; font: inherit; text-align: left; cursor: pointer; }
-a.md-up-name:hover, button.md-up-link:hover { color: var(--accent); text-decoration: underline; }
-.md-up-course { color: var(--fg-faint); white-space: nowrap; font-size: var(--t-2xs); max-width: 38%; overflow: hidden; text-overflow: ellipsis; }
 .st-id > div { min-width: 0; }
 .st-name { font-size: var(--t-md); color: var(--fg-bright); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-code { font-size: var(--t-2xs); color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

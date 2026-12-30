@@ -320,7 +320,7 @@ html[data-mobile] .notes--m-list .notes-detail { display: none; }
 html[data-mobile] .notes--m-detail .notes-list { display: none; }
 html[data-mobile] .notes--m .notes-list { min-height: 0; }
 
-/* Subject detail / university-portal (Moodle) panel: a centred desktop modal is
+/* Subject detail panel: a centred desktop modal is
    cramped on a phone — make it a near-full-screen sheet and stack its grids. */
 html[data-mobile] .sp {
   width: 100vw;
@@ -333,22 +333,12 @@ html[data-mobile] .sp-back {
   align-items: stretch;
   backdrop-filter: none;
 }
-html[data-mobile] .sp-grid {
-  grid-template-columns: 1fr;
-}
-/* Long Moodle grade/deadline/announcement lines overflowed the phone width and
-   clipped off-screen — constrain the flex chain so they truncate (min-width:0 lets
-   the inner ellipsis kick in) and nothing escapes the sheet. NOTE: no card-level
-   overflow:hidden — that clipped the Grades/Deadlines grid and the disclosure inside
-   the portal card. The inner text spans (.sp-li-name/.sp-ann-subj) already ellipsis. */
-html[data-mobile] .sp-card,
-html[data-mobile] .sp-sub-card {
+/* The body is the scroll surface for the full-screen sheet. */
+html[data-mobile] .sp-card {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
 }
-/* The body is the scroll surface for the full-screen sheet — must scroll vertically
-   (a previous overflow:hidden here made the whole Moodle page un-scrollable). */
 html[data-mobile] .sp-body {
   min-width: 0;
   flex: 1;
@@ -356,12 +346,6 @@ html[data-mobile] .sp-body {
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
 }
-html[data-mobile] .sp-list li,
-html[data-mobile] .sp-li-name,
-html[data-mobile] .sp-ann-subj,
-html[data-mobile] .sp-row-link,
-html[data-mobile] .sp-ann-btn { min-width: 0; }
-html[data-mobile] .sp-course { flex-wrap: wrap; }
 /* Topic rows are cramped at name 42% + tags 48% + delete on one phone-width line.
    Wrap so emoji + name + delete share the top line and the tags input drops full-width
    below. .input is width:100%, so the name MUST use flex-basis:0 (not auto) — otherwise

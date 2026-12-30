@@ -794,7 +794,6 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "thiserror 2.0.18",
- "time",
  "tungstenite",
  "uuid",
  "webkit2gtk",

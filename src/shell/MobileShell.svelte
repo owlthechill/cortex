@@ -23,13 +23,11 @@
   import Dialog from "../components/Dialog.svelte";
   import EditModal from "../components/EditModal.svelte";
   import GlobalSearch from "../components/GlobalSearch.svelte";
-  import NotificationCenter from "../components/NotificationCenter.svelte";
-  import NotificationDetail from "../components/NotificationDetail.svelte";
   import DiffModal from "../components/DiffModal.svelte";
   import SourceMetaModal from "../components/SourceMetaModal.svelte";
   import PomodoroPanel from "../components/PomodoroPanel.svelte";
   import RecordingActivity from "../components/RecordingActivity.svelte";
-  // Subject detail / university-portal (Moodle) sheet — self-managed via
+  // Subject detail sheet — self-managed via
   // app.subjectPanelOpen; only mounted by the desktop App.svelte otherwise.
   import SubjectPanel from "../components/SubjectPanel.svelte";
 
@@ -179,12 +177,6 @@
     <!-- Static brand: the user knows which screen they're on, so we don't repeat it. -->
     <h1 class="page-title m-title"><img class="m-logo" src={logo} alt="" />Cortex</h1>
     <span class="m-spacer"></span>
-    <button class="m-iconbtn m-bell" onclick={() => app.toggleNotifications()} aria-label="Notifications">
-      <Icon name="bell" size={18} />
-      {#if app.unreadCount > 0}
-        <span class="m-badge">{app.unreadCount > 99 ? "99+" : app.unreadCount}</span>
-      {/if}
-    </button>
   </header>
 
   <main class="m-main">
@@ -262,8 +254,6 @@
 <Dialog />
 <EditModal />
 <GlobalSearch />
-<NotificationCenter />
-<NotificationDetail />
 <DiffModal />
 <SourceMetaModal />
 <PomodoroPanel />
@@ -321,23 +311,6 @@
     cursor: pointer;
   }
   .m-iconbtn:active { background: var(--surface-2); color: var(--fg-bright); }
-  .m-bell { position: relative; }
-  .m-badge {
-    position: absolute;
-    top: 1px;
-    right: 1px;
-    min-width: 15px;
-    height: 15px;
-    padding: 0 4px;
-    background: var(--accent);
-    color: var(--accent-fg);
-    font-size: 9.5px;
-    font-weight: 700;
-    line-height: 15px;
-    text-align: center;
-    border-radius: 999px;
-    font-family: var(--font-mono);
-  }
 
   .m-main {
     flex: 1;
