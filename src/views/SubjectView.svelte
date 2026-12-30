@@ -191,8 +191,15 @@
         label: srcList.find((s) => s.id === id)?.name ?? "source",
         subjectId: sid,
         topicId: null,
+        progressKey: id,
+        onCancel: () => void api.cancelImport(id),
         run: () => api.reingestSource(id),
-        onDone: () => { app.refresh(); loadSources(); },
+        onDone: (result) => {
+          const { warning } = result as { warning?: string | null };
+          if (warning?.startsWith("Docling")) app.pushToast({ kind: "warning", title: "PDF", body: warning });
+          app.refresh();
+          loadSources();
+        },
       });
     }
   }

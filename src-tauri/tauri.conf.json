@@ -34,6 +34,10 @@
   "bundle": {
     "active": true,
     "targets": ["deb", "rpm", "appimage"],
+    "resources": {
+      "../tools/pdf/pdf_notes.py": "pdf/pdf_notes.py",
+      "../tools/pdf/pdf_notes.py.lock": "pdf/pdf_notes.py.lock"
+    },
     "externalBin": [
       "binaries/yt-dlp",
       "binaries/age",

@@ -245,6 +245,9 @@ pub struct ExamRec {
 /// Payload the frontend sends to ingest a new source.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AddSourceInput {
+    /// Names the import for progress and cancel. Only Docling uses it.
+    #[serde(default)]
+    pub job_id: Option<String>,
     pub subject_id: String,
     pub topic_id: Option<String>,
     pub name: Option<String>,

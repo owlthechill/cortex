@@ -2,6 +2,7 @@
 //! Commands are synchronous (rusqlite is sync); Tauri runs them off the UI
 //! thread. Network/process work (parse, embed) happens without holding the DB lock.
 
+use crate::docling;
 use crate::parts;
 use crate::db::AppState;
 use crate::embed;
@@ -525,7 +526,12 @@ pub fn list_sources(state: State<AppState>, subject_id: String) -> Result<Vec<So
 #[tauri::command]
 pub fn list_failed_sources(state: State<AppState>) -> Result<Vec<Source>> {
     let c = state.db.lock().unwrap();
-    repo::list_failed_sources(&c)
+    let mut failed = repo::list_failed_sources(&c)?;
+    // A Docling run takes long: only start one when the user asks for it.
+    if docling_enabled(&c) {
+        failed.retain(|s| s.kind != "pdf");
+    }
+    Ok(failed)
 }
 
 #[tauri::command]
@@ -767,6 +773,176 @@ fn ingest_remote(state: &State<AppState>, path: &str) -> Result<Option<String>> 
     Ok(Some(text.replace('\x0c', "\n")))
 }
 
+// ---- Docling --------------------------------------------------------------
+
+/// Whether uv is installed, which the Docling setting needs.
+#[tauri::command]
+pub fn docling_ready() -> bool {
+    ingest::which("uv").is_some()
+}
+
+/// Stop the Docling import named `job_id`.
+#[tauri::command]
+pub fn cancel_import(job_id: String) {
+    docling::cancel(&job_id);
+}
+
+fn docling_enabled(c: &Connection) -> bool {
+    matches!(repo::get_setting(c, "docling"), Ok(Some(v)) if v == "true")
+}
+
+/// Read a PDF with Docling, if that is turned on: None when it is off.
+fn read_with_docling(
+    app: &AppHandle,
+    job: &docling::Handle,
+    key: &str,
+    pdf: &str,
+    range: Option<(u32, u32)>,
+) -> Option<std::result::Result<(Vec<docling::Chapter>, std::path::PathBuf), docling::Failure>> {
+    let state = app.state::<AppState>();
+    let offline = {
+        let c = state.db.lock().unwrap();
+        if !docling_enabled(&c) {
+            return None;
+        }
+        offline_mode(&c)
+    };
+    Some((|| {
+        let failed = |e: String| docling::Failure::Failed(e);
+        let uv = ingest::which("uv").ok_or_else(|| failed("uv is not installed".into()))?;
+        let data = app.path().app_data_dir().map_err(|e| failed(e.to_string()))?;
+        // A dev build reads the source folder: tauri-build does not reliably put
+        // resources next to the program.
+        let bundled = if cfg!(debug_assertions) {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/pdf")
+        } else {
+            app.path().resource_dir().map_err(|e| failed(e.to_string()))?.join("pdf")
+        };
+        let script_dir = data.join("pdf-tool");
+        docling::install_script(&bundled, &script_dir).map_err(|e| failed(e.to_string()))?;
+        // One folder per file and size, removed once the import has succeeded.
+        let size = std::fs::metadata(pdf).map(|m| m.len()).unwrap_or(0);
+        let name: String = Path::new(pdf)
+            .file_stem()
+            .map(|s| s.to_string_lossy().chars().filter(|c| c.is_alphanumeric()).take(40).collect())
+            .unwrap_or_default();
+        let work_dir = data.join("docling-work").join(format!("{name}-{size}"));
+        let setup = docling::Setup { uv, script_dir, work_dir: work_dir.clone(), offline };
+        let chapters = docling::convert(&setup, Path::new(pdf), range, job, &|detail| {
+            emit_progress(app, key, "docling", detail, 30)
+        })?;
+        // The caller removes this once the result is saved; until then a rerun reuses it.
+        Ok((chapters, work_dir))
+    })())
+}
+
+fn fallback_note(why: &str) -> String {
+    format!("Docling failed, used pdftotext instead: {why}")
+}
+
+/// One topic for the book and one source per chapter, in place of the placeholder
+/// source. Everything is written at once, after the last chapter is ready.
+fn import_book(
+    app: &AppHandle,
+    job: &docling::Handle,
+    key: &str,
+    input: &AddSourceInput,
+    placeholder: &str,
+    book: &str,
+    chapters: Vec<docling::Chapter>,
+) -> Result<IngestResult> {
+    let state = app.state::<AppState>();
+    let (provider, gemini_key, ollama_url, stored) = {
+        let c = state.db.lock().unwrap();
+        (
+            effective_embed_provider(&c),
+            repo::get_setting(&c, "gemini_api_key")?,
+            crate::homelab::resolved_setting(&c, "ollama_url"),
+            repo::get_source(&c, placeholder)?.stored_path,
+        )
+    };
+    let embedder = embed::from_settings(&provider, gemini_key.as_deref(), ollama_url.as_deref());
+    // `·` separates name and page in a citation, so it cannot be part of a name.
+    let plain = |s: &str| s.replace(['·', '⟦', '⟧'], "-");
+    let book = plain(book);
+    let total = chapters.len();
+    let mut ready = Vec::with_capacity(total);
+    for (i, chapter) in chapters.into_iter().enumerate() {
+        if job.cancelled() {
+            return Err(Error::Other("Import cancelled.".into()));
+        }
+        emit_progress(app, key, "docling", &format!("embedding chapter {} of {total}", i + 1), 70);
+        let title = if chapter.title.is_empty() { "Whole document" } else { &chapter.title };
+        let name = format!("{book} — {:02} {}", i + 1, plain(title));
+        let text = docling::page_text(std::slice::from_ref(&chapter));
+        let (chunks, locs) = ingest::chunk_source("pdf", &text);
+        let vectors = ingest::embed_chunks(embedder.as_ref(), &chunks)
+            .or_else(|_| ingest::embed_chunks(&embed::StubEmbedder, &chunks))?;
+        let (first, last) = (chapter.first, chapter.last);
+        ready.push(BookChapter { name, first, last, text, chunks, locs, vectors });
+    }
+
+    let mut c = state.db.lock().unwrap();
+    save_book(&mut c, input, placeholder, &book, stored.as_deref(), ready)
+}
+
+/// A chapter that is ready to be written: name, pages, text, chunks and their vectors.
+struct BookChapter {
+    name: String,
+    first: u32,
+    last: u32,
+    text: String,
+    chunks: Vec<String>,
+    locs: Vec<Option<String>>,
+    vectors: Vec<Vec<f32>>,
+}
+
+fn save_book(
+    c: &mut Connection,
+    input: &AddSourceInput,
+    placeholder: &str,
+    book: &str,
+    stored: Option<&str>,
+    ready: Vec<BookChapter>,
+) -> Result<IngestResult> {
+    let origin = input.path.as_deref().unwrap_or_default();
+    let tx = c.transaction()?;
+    let topic = repo::insert_topic(&tx, &input.subject_id, book, None, &[])?;
+    let (mut first_id, mut chunk_count, mut chars) = (None, 0, 0);
+    for BookChapter { name, first, last, text, chunks, locs, vectors } in ready {
+        let origin = docling::chapter_origin(origin, first, last);
+        let id = repo::insert_source(&tx, &input.subject_id, Some(&topic), &name, "pdf", Some(&origin))?;
+        repo::attach_tags(&tx, &id, &input.tags)?;
+        // Each chapter needs a file under its own id (sync relies on that). A hard link
+        // takes no extra space.
+        if let Some(book_file) = stored {
+            let file = Path::new(book_file).with_file_name(format!("{id}.pdf"));
+            std::fs::hard_link(book_file, &file)
+                .or_else(|_| std::fs::copy(book_file, &file).map(drop))?;
+            repo::set_stored_path(&tx, &id, &file.to_string_lossy())?;
+        }
+        for (i, ((chunk, loc), vec)) in chunks.iter().zip(&locs).zip(&vectors).enumerate() {
+            repo::insert_chunk(
+                &tx, &id, &input.subject_id, Some(&topic), i as i64, chunk, loc.as_deref(),
+                vec.len() as i64, &f32s_to_blob(vec),
+            )?;
+        }
+        let meta = format!("{} chunks · pp. {first}-{last} · Docling", chunks.len());
+        let status = if chunks.is_empty() { "draft" } else { "ready" };
+        repo::finalize_source(&tx, &id, status, Some(&meta), Some(&text), None)?;
+        chunk_count += chunks.len() as i64;
+        chars += text.chars().count() as i64;
+        first_id.get_or_insert(id);
+    }
+    repo::delete_source(&tx, placeholder)?;
+    tx.commit()?;
+    if let Some(book_file) = stored {
+        let _ = std::fs::remove_file(book_file);
+    }
+    let first_id = first_id.ok_or_else(|| Error::Other("the book had no chapters".into()))?;
+    Ok(IngestResult { source: repo::get_source(&c, &first_id)?, chunk_count, chars, warning: None })
+}
+
 /// For YouTube the warning is only a note on a good transcript, so it joins the
 /// header text. In the error column it would hide the transcript.
 fn split_note<'a>(kind: &str, meta: String, warning: Option<&'a str>) -> (String, Option<&'a str>) {
@@ -834,6 +1010,7 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
         }
         // Reconstruct the ingest input from the stored row.
         let mut input = AddSourceInput {
+            job_id: None,
             subject_id: src.subject_id.clone(),
             topic_id: src.topic_id.clone(),
             name: Some(src.name.clone()),
@@ -851,9 +1028,44 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
             }
             _ => input.path = src.stored_path.clone().or_else(|| src.origin.clone()),
         }
+        // A chapter of a book re-reads only its own pages.
+        let range = src.origin.as_deref().filter(|_| src.kind == "pdf").and_then(docling::pages_of);
+        let mut docling_text = None;
+        let mut docling_note = None;
+        let mut docling_work = None;
+        if let (true, Some(path)) = (src.kind == "pdf", input.path.clone()) {
+            // A source with no text yet is an import that was interrupted: a book
+            // still has to be split into chapters.
+            let unfinished = range.is_none() && repo::count_chunks(&state.db.lock().unwrap(), &id)? == 0;
+            let job = docling::Handle::new(&id);
+            match read_with_docling(&app, &job, &id, &path, range) {
+                None => {}
+                Some(Ok((chapters, work))) if unfinished && chapters.len() > 1 => {
+                    input.path = src.origin.clone().or(input.path);
+                    let book = src.name.trim_end_matches(".pdf").replace('_', " ");
+                    let result = import_book(&app, &job, &id, &input, &id, &book, chapters)?;
+                    let _ = std::fs::remove_dir_all(work);
+                    emit_progress(&app, &id, "done", "imported", 100);
+                    return Ok(result);
+                }
+                Some(Ok((chapters, work))) => {
+                    docling_text = Some(docling::page_text(&chapters));
+                    docling_work = Some(work);
+                }
+                Some(Err(docling::Failure::Cancelled)) => {
+                    emit_progress(&app, &id, "done", "cancelled", 100);
+                    return Err(Error::Other("Import cancelled.".into()))
+                }
+                Some(Err(docling::Failure::Failed(why))) => docling_note = Some(fallback_note(&why)),
+            }
+        }
+        let from_docling = docling_text.is_some();
 
         emit_progress(&app, &id, "parsing", "re-reading source", 15);
-        let (mut text, mut warning) = parse_source(&app, &id, &src.kind, &input)?;
+        let (mut text, mut warning) = match docling_text {
+            Some(text) => (text, None),
+            None => parse_source(&app, &id, &src.kind, &input)?,
+        };
 
         // Same enrichment as add_source: OCR for images/scanned PDFs, Whisper for audio.
         let needs_ocr = src.kind == "image" || (src.kind == "pdf" && text.trim().is_empty());
@@ -879,6 +1091,12 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
                     warning = w;
                 }
             }
+        }
+
+        if let (Some(range), false) = (range, from_docling) {
+            text = docling::only_pages(&text, range).ok_or_else(|| {
+                Error::Other("No text could be read from this chapter's pages, so it is unchanged.".into())
+            })?;
         }
 
         emit_progress(&app, &id, "chunking", "splitting text", 50);
@@ -920,10 +1138,18 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
             } else {
                 format!("{chunk_count} chunks · {} chars", text.chars().count())
             };
-            let (meta, error) = split_note(&src.kind, meta, warning.as_deref());
+            let (mut meta, error) = split_note(&src.kind, meta, warning.as_deref());
+            if let Some(note) = &docling_note {
+                meta = format!("{meta} · {note}");
+            }
             repo::finalize_source(&c, &id, status, Some(&meta), Some(&text), error)?;
         }
-        auto_rename_source(&state, &id, &src.name, &text);
+        if range.is_none() {
+            auto_rename_source(&state, &id, &src.name, &text);
+        }
+        if let Some(work) = docling_work {
+            let _ = std::fs::remove_dir_all(work);
+        }
         emit_progress(&app, &id, "done", "re-ingested", 100);
 
         let c = state.db.lock().unwrap();
@@ -933,7 +1159,7 @@ pub async fn reingest_source(app: AppHandle, id: String) -> Result<IngestResult>
             source,
             chunk_count,
             chars: text.chars().count() as i64,
-            warning,
+            warning: docling_note.or(warning),
         })
     })
     .await
@@ -1073,8 +1299,55 @@ pub async fn add_source(
         return Ok(IngestResult { source, chunk_count: 0, chars: 0, warning: None });
     }
 
+    // 1c. PDFs go to Docling when that is on. A book becomes a topic of its own.
+    let mut docling_text = None;
+    let mut docling_note = None;
+    let mut docling_work = None;
+    if let (true, Some(path)) = (kind == "pdf", input.path.clone()) {
+        let key = input.job_id.clone().unwrap_or_else(|| source_id.clone());
+        let job = docling::Handle::new(&key);
+        // Leave nothing behind: no source, no copied file.
+        let discard = || -> Result<()> {
+            let c = state.db.lock().unwrap();
+            if let Some(file) = repo::get_source(&c, &source_id)?.stored_path {
+                let _ = std::fs::remove_file(file);
+            }
+            repo::delete_source(&c, &source_id)
+        };
+        match read_with_docling(&app, &job, &key, &path, None) {
+            None => {}
+            Some(Ok((chapters, work))) if chapters.len() == 1 && chapters[0].title.is_empty() => {
+                docling_text = Some(docling::page_text(&chapters));
+                docling_work = Some(work);
+            }
+            Some(Ok((chapters, work))) => {
+                let book = Path::new(&display_name)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().replace('_', " "))
+                    .unwrap_or_else(|| "Book".into());
+                let result = import_book(&app, &job, &key, &input, &source_id, &book, chapters);
+                match result {
+                    Ok(_) => drop(std::fs::remove_dir_all(work)),
+                    Err(_) => discard()?,
+                }
+                emit_progress(&app, &key, "done", "imported", 100);
+                return result;
+            }
+            Some(Err(docling::Failure::Cancelled)) => {
+                discard()?;
+                emit_progress(&app, &key, "done", "cancelled", 100);
+                return Err(Error::Other("Import cancelled.".into()));
+            }
+            Some(Err(docling::Failure::Failed(why))) => docling_note = Some(fallback_note(&why)),
+        }
+        emit_progress(&app, &key, "done", "read", 100);
+    }
+
     // 2. parse (no lock — may hit network / libreoffice)
-    let parse_res = parse_source(&app, &source_id, &kind, &input);
+    let parse_res = match docling_text {
+        Some(text) => Ok((text, None)),
+        None => parse_source(&app, &source_id, &kind, &input),
+    };
     let (text, warning) = match parse_res {
         Ok(v) => v,
         Err(e) => {
@@ -1226,7 +1499,11 @@ pub async fn add_source(
         } else {
             format!("{chunk_count} chunks · {chars} chars")
         };
-        let (meta, error) = split_note(&kind, meta, warning.as_deref());
+        let (mut meta, error) = split_note(&kind, meta, warning.as_deref());
+        // Like a YouTube note, this belongs in the header: the text is fine.
+        if let Some(note) = &docling_note {
+            meta = format!("{meta} · {note}");
+        }
         repo::finalize_source(&tx, &source_id, status, Some(&meta), Some(&text), error)?;
         tx.commit()?;
     }
@@ -1235,6 +1512,9 @@ pub async fn add_source(
     // source list shows the new name).
     auto_rename_source(&state, &source_id, &display_name, &text);
 
+    if let Some(work) = docling_work {
+        let _ = std::fs::remove_dir_all(work);
+    }
     emit_progress(&app, &source_id, "done", "ingested", 100);
     let _ = dim;
 
@@ -1245,7 +1525,7 @@ pub async fn add_source(
         source,
         chunk_count,
         chars,
-        warning,
+        warning: docling_note.or(warning),
     })
     })
     .await
@@ -1747,6 +2027,7 @@ pub async fn set_subject_framework(
             .unwrap_or("framework")
             .to_string();
         let input = AddSourceInput {
+            job_id: None,
             subject_id: subject_id.clone(),
             topic_id: None,
             name: Some(filename.clone()),
@@ -2021,14 +2302,31 @@ fn render_infographic_image(spec: &serde_json::Value, keys: &llm::Keys) -> Optio
     model.gen_image(&prompt).ok()
 }
 
-/// Render a self-contained HTML document (built by the frontend with print
-/// styles inlined) to a PDF file at `dest`. Used by "Save as PDF" / "Export all"
-/// for cheatsheets and notes — replaces the unreliable `window.print()` path
-/// (WebKitGTK frequently no-ops it). Runs off-thread since it shells out.
+/// Render a self-contained HTML document (built by the frontend with print styles
+/// inlined) to a PDF file at `dest`, with an installed browser. When none can do it,
+/// nothing is written and the reason is returned, so that the user can be asked about
+/// LibreOffice; `libre` is their yes. Runs off-thread since it starts other programs.
 #[tauri::command]
-pub async fn export_pdf(html: String, dest: String) -> Result<()> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<()> {
-        crate::ingest::html_to_pdf(&html, std::path::Path::new(&dest))
+pub async fn export_pdf(html: String, dest: String, libre: bool) -> Result<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>> {
+        let dest = Path::new(&dest);
+        if !libre {
+            return Ok(crate::pdf::print(&html, dest).err().map(|e| e.to_string()));
+        }
+        if !ingest::office_converter_available() {
+            return Err(Error::Other(
+                "LibreOffice is not installed. Install Chrome, Chromium, Edge, Brave or \
+                 Vivaldi to export PDFs."
+                    .into(),
+            ));
+        }
+        let tmp = std::env::temp_dir().join(format!("cortex-export-{}", crate::db::new_id()));
+        std::fs::create_dir_all(&tmp)?;
+        let page = tmp.join("doc.html");
+        std::fs::write(&page, html)?;
+        let result = ingest::libreoffice_to_pdf(&page.to_string_lossy(), dest);
+        let _ = std::fs::remove_dir_all(&tmp);
+        result.map(|()| None)
     })
     .await
     .map_err(|e| Error::Other(format!("export task failed: {e}")))?
@@ -4867,4 +5165,54 @@ pub fn env_probe() -> Result<serde_json::Value> {
         "whisper": has("whisper"),
         "yt_dlp": has("yt-dlp"),
     }))
+}
+
+#[cfg(test)]
+mod book_tests {
+    use super::*;
+
+    #[test]
+    fn a_book_becomes_a_topic_with_a_source_per_chapter() {
+        let db = crate::db::AppState::in_memory().unwrap();
+        let mut c = db.db.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("cortex-book-{}", crate::db::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let subject = repo::insert_subject(&c, "Bio", None, None, None).unwrap();
+        let placeholder =
+            repo::insert_source(&c, &subject, None, "book", "pdf", Some("/b.pdf")).unwrap();
+        let stored = dir.join(format!("{placeholder}.pdf"));
+        std::fs::write(&stored, "pdf").unwrap();
+        let input = AddSourceInput {
+            job_id: None,
+            subject_id: subject,
+            topic_id: None,
+            name: None,
+            kind: None,
+            text: None,
+            path: Some("/b.pdf".into()),
+            url: None,
+            tags: Vec::new(),
+        };
+        let chapter = |name: &str, first: u32| BookChapter {
+            name: name.into(),
+            first,
+            last: first + 1,
+            text: "text".into(),
+            chunks: vec!["text".into()],
+            locs: vec![Some(format!("p.{first}"))],
+            vectors: vec![vec![0.5]],
+        };
+        let chapters = vec![chapter("one", 1), chapter("two", 3)];
+        save_book(&mut c, &input, &placeholder, "Book", stored.to_str(), chapters).unwrap();
+
+        let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM topics"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM sources"), 2);
+        assert_eq!(count("SELECT COUNT(*) FROM chunks WHERE loc IN ('p.1','p.3')"), 2);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        assert!(repo::get_source(&c, &placeholder).is_err());
+        let origins = count("SELECT COUNT(*) FROM sources WHERE origin='/b.pdf#pages=3-4'");
+        assert_eq!(origins, 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

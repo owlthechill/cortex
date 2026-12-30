@@ -32,6 +32,8 @@ export type Job = {
   error?: string;
   startedAt: number;
   result?: unknown;
+  /** Set for work that reports progress and can be stopped in the backend. */
+  progressKey?: string;
 };
 
 function uid() {
@@ -59,6 +61,7 @@ class Jobs {
   list = $state<Job[]>([]);
   // Ids the user cancelled — their eventual result is discarded (settle skipped).
   #cancelled = new Set<string>();
+  #stoppers = new Map<string, () => void>();
 
   /** Running jobs for a subject, optionally filtered to one kind. */
   running(subjectId: string | null, kind?: JobKind): Job[] {
@@ -88,6 +91,8 @@ class Jobs {
     subjectId: string;
     topicId?: string | null;
     run: () => Promise<unknown>;
+    progressKey?: string;
+    onCancel?: () => void;
     onDone?: (result: unknown) => void;
   }): string {
     const id = uid();
@@ -99,7 +104,9 @@ class Jobs {
       topicId: opts.topicId ?? null,
       status: "running",
       startedAt: Date.now(),
+      progressKey: opts.progressKey,
     };
+    if (opts.onCancel) this.#stoppers.set(id, opts.onCancel);
     this.list = [...this.list, job];
 
     // Fire and forget — the promise chain is held by the module, not a view.
@@ -139,6 +146,8 @@ class Jobs {
   /** Stop tracking a running job and discard whatever it eventually returns. */
   cancel(id: string) {
     this.#cancelled.add(id);
+    this.#stoppers.get(id)?.();
+    this.#stoppers.delete(id);
     this.list = this.list.filter((j) => j.id !== id);
   }
 

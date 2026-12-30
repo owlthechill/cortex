@@ -693,75 +693,6 @@ fn lo_profile_arg(outdir: &Path) -> String {
     format!("-env:UserInstallation=file://{}", profile.to_string_lossy())
 }
 
-fn chromium_bin() -> Option<String> {
-    for c in [
-        "chromium",
-        "chromium-browser",
-        "google-chrome",
-        "google-chrome-stable",
-        "chrome",
-        "brave",
-    ] {
-        if let Some(p) = which(c) {
-            return Some(p);
-        }
-    }
-    None
-}
-
-/// Render a self-contained HTML string to a PDF at `dest`. Prefers headless
-/// Chromium (full CSS/markdown-table/callout fidelity) and falls back to
-/// LibreOffice's HTML import (lower fidelity) when no Chromium is present.
-/// The frontend builds the styled HTML and chooses `dest` via the save dialog,
-/// so this is a pure render-to-file step. Errors are hard (never a silent
-/// empty/zero-byte PDF) so the UI can surface a real failure.
-pub fn html_to_pdf(html: &str, dest: &Path) -> Result<()> {
-    use std::process::Command;
-    let tmp = std::env::temp_dir().join(format!("cortex-export-{}", crate::db::new_id()));
-    std::fs::create_dir_all(&tmp)?;
-    let html_path = tmp.join("doc.html");
-    std::fs::write(&html_path, html)?;
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-
-    let result: Result<()> = if let Some(bin) = chromium_bin() {
-        let profile = tmp.join("profile");
-        let mut pdf_arg = std::ffi::OsString::from("--print-to-pdf=");
-        pdf_arg.push(dest);
-        let mut user_data = std::ffi::OsString::from("--user-data-dir=");
-        user_data.push(&profile);
-        let out = Command::new(&bin)
-            .arg("--headless")
-            .arg("--no-sandbox")
-            .arg("--disable-gpu")
-            .arg("--no-pdf-header-footer")
-            .arg("--virtual-time-budget=5000")
-            .arg(user_data)
-            .arg(pdf_arg)
-            .arg(&html_path)
-            .output();
-        match out {
-            Ok(o) if o.status.success() && dest.exists() => Ok(()),
-            Ok(o) => Err(Error::Other(format!(
-                "chromium PDF export failed: {}",
-                String::from_utf8_lossy(&o.stderr).trim()
-            ))),
-            Err(e) => Err(Error::Other(format!("chromium is not runnable: {e}"))),
-        }
-    } else {
-        // Fallback: LibreOffice opens the .html and exports a PDF.
-        libreoffice_to_pdf(
-            html_path
-                .to_str()
-                .ok_or_else(|| Error::Other("bad temp path".into()))?,
-            dest,
-        )
-    };
-    let _ = std::fs::remove_dir_all(&tmp);
-    result
-}
-
 pub fn which(cmd: &str) -> Option<String> {
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
@@ -1072,11 +1003,13 @@ mod tests {
     #[test]
     fn detect_kind_from_url_and_path() {
         let yt = AddSourceInput {
+            job_id: None,
             subject_id: "s".into(), topic_id: None, name: None, kind: None,
             text: None, path: None, url: Some("https://youtu.be/x".into()), tags: vec![],
         };
         assert_eq!(detect_kind(&yt), "yt");
         let pdf = AddSourceInput {
+            job_id: None,
             subject_id: "s".into(), topic_id: None, name: None, kind: None,
             text: None, path: Some("/tmp/lec.pdf".into()), url: None, tags: vec![],
         };

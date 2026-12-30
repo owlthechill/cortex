@@ -1,7 +1,7 @@
 // PDF export. The webview's `window.print()` is unreliable on Linux WebKitGTK,
 // so instead we serialize the already-rendered content to a self-contained HTML
 // document (print styles inlined here, independent of the live theme) and hand
-// it to the Rust `export_pdf` command, which renders it with headless Chromium.
+// it to the Rust `export_pdf` command, which renders it with an installed browser.
 //
 // Callers pass the inner body HTML (typically `node.innerHTML` of the rendered
 // cheatsheet/notes, so RichText's markup — tables, callouts, code — is preserved
@@ -39,7 +39,7 @@ html,body{margin:0;padding:0;background:#fff;color:var(--fg);
   text-transform:uppercase;color:var(--fg-faint);margin-bottom:4px;}
 .cs-title{font-size:30px;font-weight:650;color:var(--fg-bright);margin:0 0 6px;line-height:1.1;}
 .cs-sub{font-family:var(--font-mono);font-size:11px;color:var(--fg-muted);margin:0 0 18px;}
-.cs-doc-actions,.cs-tabs,.status-pill .dot{display:none !important;}
+.cs-doc-actions,.cs-tabs,.status-pill .dot,.cs-ce-empty{display:none !important;}
 
 /* sections — note: NO break-inside:avoid here. Sections routinely run taller
    than a page; avoiding breaks inside them makes Chromium shove each one onto a
@@ -145,6 +145,10 @@ em{font-style:italic;}
 .rt-chart-bar{display:block;height:100%;border-radius:6px;background:var(--accent);}
 .rt-chart-val{color:var(--fg-muted);font-size:11px;text-align:right;}
 
+/* math: KaTeX's own styles are not included, so let the browser draw its MathML */
+.katex-html{display:none;}
+.rt-math{margin:0 0 11px;text-align:center;overflow-wrap:anywhere;}
+
 /* notes export */
 .note-export h1{font-size:26px;color:var(--fg-bright);margin:0 0 4px;}
 .note-export .note-meta{font-family:var(--font-mono);font-size:11px;color:var(--fg-faint);
@@ -168,7 +172,18 @@ export async function savePdf(bodyHtml: string, defaultName: string): Promise<bo
   });
   if (!dest) return false; // user cancelled
   try {
-    await api.exportPdf(docHtml(bodyHtml), dest);
+    const html = docHtml(bodyHtml);
+    const why = await api.exportPdf(html, dest);
+    if (why) {
+      app.pushToast({ kind: "error", title: "PDF export failed", body: why });
+      const useOffice = await app.confirm({
+        title: "Export with LibreOffice instead?",
+        body: `${why}. LibreOffice can make the PDF, but much of the formatting will be lost.`,
+        okLabel: "Use LibreOffice",
+      });
+      if (!useOffice) return false;
+      await api.exportPdf(html, dest, true);
+    }
     app.pushToast({ kind: "success", title: "Saved PDF", body: dest });
     return true;
   } catch (e) {

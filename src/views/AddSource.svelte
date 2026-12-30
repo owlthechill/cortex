@@ -71,13 +71,22 @@
 
   /** Register a background ingest job (no navigation). */
   function queueIngest(input: Parameters<typeof api.addSource>[0], name: string) {
+    const key = crypto.randomUUID();
     jobs.start({
       kind: "source",
       label: name,
       subjectId: input.subject_id,
       topicId: input.topic_id ?? null,
-      run: () => api.addSource(input),
-      onDone: () => app.refresh(),
+      progressKey: key,
+      onCancel: () => void api.cancelImport(key),
+      run: () => api.addSource({ ...input, job_id: key }),
+      onDone: (result) => {
+        const { warning } = result as { warning?: string | null };
+        if (warning?.startsWith("Docling")) {
+          app.pushToast({ kind: "warning", title: name, body: warning });
+        }
+        app.refresh();
+      },
     });
   }
 

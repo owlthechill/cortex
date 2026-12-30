@@ -23,6 +23,9 @@
     {#if job.label}
       <span class="gen-card-sub mono">{job.label}</span>
     {/if}
+    {#if job.progressKey && app.ingestProgress[job.progressKey]}
+      <span class="gen-card-sub mono">{app.ingestProgress[job.progressKey].detail}</span>
+    {/if}
     <button
       class="gen-card-x"
       style="margin-left:auto"

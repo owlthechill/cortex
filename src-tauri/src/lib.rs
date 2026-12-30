@@ -9,6 +9,7 @@ mod backup;
 mod calendar;
 mod commands;
 mod db;
+mod docling;
 mod embed;
 mod error;
 mod exam;
@@ -22,6 +23,7 @@ mod moodle;
 mod mpv;
 mod notes;
 mod parts;
+mod pdf;
 mod recorder;
 mod repo;
 mod review;
@@ -422,6 +424,8 @@ pub fn run() {
             commands::dependency_status,
             commands::install_dependencies,
             commands::list_folder_sources,
+            commands::docling_ready,
+            commands::cancel_import,
             // notes
             notes::create_note,
             notes::list_notes,
@@ -472,6 +476,7 @@ pub fn run() {
             // Tear down the headless mpv music sidecar when the app exits.
             if let tauri::RunEvent::Exit = event {
                 mpv::shutdown();
+                docling::cancel_all();
             }
         });
 }

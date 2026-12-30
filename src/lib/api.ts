@@ -142,6 +142,8 @@ export interface AddSourceInput {
   path?: string | null;
   url?: string | null;
   tags?: string[];
+  /** Names the import, for Docling progress and cancel. */
+  job_id?: string | null;
 }
 
 // ---- subjects ----
@@ -267,6 +269,9 @@ export const clearSubjectFramework = (subjectId: string) =>
   invoke<void>("clear_subject_framework", { subjectId });
 export const listChunks = (sourceId: string) =>
   invoke<ChunkInfo[]>("list_chunks", { sourceId });
+/** Whether uv is installed, which the Docling setting needs. */
+export const doclingReady = () => invoke<boolean>("docling_ready");
+export const cancelImport = (jobId: string) => invoke<void>("cancel_import", { jobId });
 export const addSource = (input: AddSourceInput) =>
   invoke<IngestResult>("add_source", { input });
 /** Copy a just-picked file into app storage and return the stable path. On mobile the
@@ -315,8 +320,9 @@ export const getCheatsheetVersion = (versionId: string) =>
 export const restoreCheatsheetVersion = (versionId: string) =>
   invoke<CheatsheetData>("restore_cheatsheet_version", { versionId });
 /** Render a self-contained HTML doc to a PDF at `dest` (headless Chromium). */
-export const exportPdf = (html: string, dest: string) =>
-  invoke<void>("export_pdf", { html, dest });
+/** Returns why no browser could print, with nothing written; null when saved. */
+export const exportPdf = (html: string, dest: string, libre = false) =>
+  invoke<string | null>("export_pdf", { html, dest, libre });
 /** Copy the whole database to a portable .db file at `dest`. */
 export const exportDatabase = (dest: string) =>
   invoke<void>("export_database", { dest });

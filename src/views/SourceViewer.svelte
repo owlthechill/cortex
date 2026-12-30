@@ -64,7 +64,12 @@
   // of a video's text, or else the matching chunk. No match just opens the source.
   let jump = $state<{ id: string; page: number } | null>(null);
   let textBox = $state<HTMLElement | null>(null);
-  const pdfPage = $derived(jump && jump.id === app.activeSource?.id ? jump.page : null);
+  // A chapter of a book opens at its first page, not at the front of the book.
+  const pdfPage = $derived(
+    jump && jump.id === app.activeSource?.id
+      ? jump.page
+      : Number(app.activeSource?.origin?.match(/#pages=(\d+)-\d+$/)?.[1]) || null
+  );
 
   function flash(el: Element | null | undefined) {
     if (!el) return;

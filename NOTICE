@@ -33,3 +33,10 @@ until every part is covered, timestamp links, and quizzes exported to Anki.
 The code and the prompts were written anew, and no NoteWise files are included.
 Neither is affiliated with or endorsed by NoteWise or its author. Please report
 problems with this port to this fork, not to the NoteWise project.
+
+------------------------------------------------------------------------------
+PDF reading — tools/pdf is pdf_notes.py from the yt-notes project
+(Apache License, Version 2.0), Copyright 2026 the yt-notes authors, with a
+--json mode added. The NoteWise credit above applies to it too. It runs
+Docling (https://github.com/docling-project/docling, MIT License), which uv
+downloads and which is not included here.

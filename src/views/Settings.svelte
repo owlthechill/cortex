@@ -355,6 +355,9 @@
   let whisperState = $state<null | "testing" | "ok" | "fail">(null);
 
   let ytLanguage = $state("");
+  let docling = $state(false);
+  let uvReady = $state(true);
+  api.doclingReady().then((ok) => (uvReady = ok)).catch(() => {});
 
   function saveWhisper() {
     api.setSetting("whisper_url", whisperUrl.trim()).catch(() => {});
@@ -1038,6 +1041,7 @@
       // Local models + web search + remote whisper
       if (s.ollama_url)                    endpoint = s.ollama_url;
       if (s.yt_language)                   ytLanguage = s.yt_language;
+      docling = s.docling === "true";
       if (s.searxng_url)                   searxng  = s.searxng_url;
       if (s.whisper_url)                   whisperUrl = s.whisper_url;
       if (s.whisper_model)                 whisperModel = s.whisper_model;
@@ -1924,6 +1928,31 @@ Notes: {about}</pre>
           <h1 class="set-title">Transcription, search & sync — your way</h1>
           <p class="set-sub">Everything works out of the box on this computer. Add a cloud API key for heavier lifting, or point Cortex at your own homelab (the <span class="mono">homelab/</span> docker compose) — nothing here is required.</p>
         </header>
+
+        {#if !isMobile}
+          <section class="set-group">
+            <div class="set-group-h">
+              <h3 class="set-group-t">PDF reading</h3>
+              <p class="set-group-d">Docling reads layout, tables and scans, and splits books into chapters.</p>
+            </div>
+            <div class="set-card">
+              <div class="set-row stacked">
+                <label class="row-inline">
+                  <input
+                    type="checkbox"
+                    bind:checked={docling}
+                    onchange={() => api.setSetting("docling", String(docling)).catch(() => {})}
+                  />
+                  <span class="set-row-t">Read PDFs with Docling</span>
+                </label>
+                <div class="set-row-d"><strong>The first PDF installs about 6 GB</strong> and downloads Docling's models from Hugging Face. Your PDF stays on this computer. It is much slower than the default.</div>
+                {#if !uvReady}
+                  <div class="set-row-d" style="color:var(--warn)">The <span class="mono">uv</span> command is not installed, so PDFs are read with pdftotext.</div>
+                {/if}
+              </div>
+            </div>
+          </section>
+        {/if}
 
         <section class="set-group">
           <div class="set-group-h">
