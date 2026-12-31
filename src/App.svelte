@@ -161,19 +161,21 @@
     return () => window.removeEventListener("keydown", onFind, true);
   });
 
-  // Kill webview zoom — Ctrl/Cmd+scroll and Ctrl/Cmd +/-/0 otherwise scale the
-  // whole UI, which makes Cortex feel like a zoomable web page / PWA instead of
-  // a native app. Captured early so WebKitGTK never gets to zoom. Ctrl+F / Ctrl+P
-  // (letters) are untouched — only the zoom combos are swallowed.
+  // Ctrl/Cmd +/-/0 and Ctrl/Cmd+scroll drive Cortex's own UI scale (bounded and
+  // persisted) instead of the webview's default zoom. Captured early so WebKitGTK
+  // never gets them.
   $effect(() => {
+    let scrolled = 0; // trackpads send many small deltas: one step per 50px
     function onWheel(e: WheelEvent) {
-      if (e.ctrlKey || e.metaKey) e.preventDefault();
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      scrolled += e.deltaY;
+      if (Math.abs(scrolled) < 50) return;
+      app.setUiScale(app.uiScale - Math.sign(scrolled) * 10);
+      scrolled = 0;
     }
     function onZoomKey(e: KeyboardEvent) {
       if (!(e.ctrlKey || e.metaKey)) return;
-      // Repurpose the native zoom combos to drive Cortex's OWN UI scale (CSS zoom),
-      // so Cmd/Ctrl +/- actually resize the app on every OS (incl. macOS) without the
-      // zoomable-web-page feel, and Cmd/Ctrl 0 resets to 100%.
       if (["=", "+"].includes(e.key)) { e.preventDefault(); e.stopPropagation(); app.setUiScale(app.uiScale + 10); }
       else if (["-", "_"].includes(e.key)) { e.preventDefault(); e.stopPropagation(); app.setUiScale(app.uiScale - 10); }
       else if (e.key === "0") { e.preventDefault(); e.stopPropagation(); app.setUiScale(100); }

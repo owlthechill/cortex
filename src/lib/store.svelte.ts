@@ -609,13 +609,12 @@ class AppStore {
         const v = parseInt(all["pomo_" + k] ?? "", 10);
         if (Number.isFinite(v) && v > 0) (this.pomo as unknown as Record<string, number>)[k] = v;
       }
-      // Restore UI scale (CSS zoom on the root — distinct from webview zoom, which is
-      // disabled). Lets the UI feel right on high-resolution displays.
+      // Restore UI scale. Lets the UI feel right on high-resolution displays.
       {
         const sc = parseInt(all["ui_scale"] ?? "", 10);
         if (Number.isFinite(sc) && sc >= 70 && sc <= 160) this.uiScale = sc;
       }
-      this.applyUiScale();
+      await this.applyUiScale(); // before reveal, so no resize flash
     } catch {
       this.applyTheme(this.theme);
     }
@@ -1157,17 +1156,22 @@ class AppStore {
     api.setSetting("theme", t).catch(() => {});
   }
   uiScale = $state<number>(100);
-  /** Apply the UI scale as a CSS zoom on the document root (NOT webview zoom, which is
-   *  disabled) + mirror to localStorage so the next launch paints at the right size. */
-  applyUiScale() {
+  /** Apply the UI scale. Desktop uses native webview zoom, which reflows the viewport, so
+   *  vh/vw, innerWidth and pointer coordinates stay consistent. Mobile keeps CSS zoom. */
+  async applyUiScale() {
     const z = Math.max(70, Math.min(160, this.uiScale)) / 100;
-    // CSS `zoom` on the document root drives a WebKitGTK compositor path that can
-    // hard-freeze the webview when a large view (e.g. Settings) mounts under it.
-    // At 100% (z === 1) the zoom is a visual no-op, so leave the root un-zoomed
-    // entirely rather than establishing a zoom context for nothing.
-    if (z === 1) document.documentElement.style.removeProperty("zoom");
-    else document.documentElement.style.zoom = String(z);
     try { localStorage.setItem("cortex-ui-scale", String(this.uiScale)); } catch { /* storage off */ }
+    if (isMobile) {
+      if (z === 1) document.documentElement.style.removeProperty("zoom");
+      else document.documentElement.style.zoom = String(z);
+      return;
+    }
+    try {
+      const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+      await getCurrentWebview().setZoom(z);
+    } catch (e) {
+      console.warn("UI scale failed", e); // e.g. browser dev, or a missing capability
+    }
   }
   setUiScale(v: number) {
     this.uiScale = Math.max(70, Math.min(160, Math.round(v)));

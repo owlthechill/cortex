@@ -19,17 +19,12 @@ try {
   }
 } catch { /* storage unavailable — default theme stands */ }
 
-// Same idea for the UI scale: a CSS `zoom` on the root (NOT webview zoom, which is
-// disabled in App.svelte) so the UI feels right on high-resolution displays. Applied
-// pre-paint from the localStorage mirror; the store reconciles it from settings on init.
+// Same idea for the UI scale on mobile (CSS zoom). Desktop uses native webview zoom,
+// applied by the store before the window is revealed.
 try {
   const sc = localStorage.getItem("cortex-ui-scale");
-  // Only establish a root zoom context when actually scaling. CSS `zoom` on the
-  // document root drives a WebKitGTK/WKWebView full-document relayout path, so a
-  // no-op zoom:1 at 100% is pure cost (and arms that path for every later mount).
-  // Leave the root un-zoomed at default scale — mirrors the guard in applyUiScale.
   const z = sc && /^\d{2,3}$/.test(sc) ? Number(sc) / 100 : 1;
-  if (z !== 1) document.documentElement.style.zoom = String(z);
+  if (isMobile && z !== 1) document.documentElement.style.zoom = String(z);
 } catch { /* storage unavailable */ }
 
 // Tag the root on phones (and when the dev force-mobile flag is on) so the mobile
